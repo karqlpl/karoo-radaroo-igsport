@@ -3,6 +3,10 @@ package com.tiagodias.igpsportkaroo.protocol
 /** Everything currently known about the light. Null = not reported yet. */
 data class LightState(
     val connected: Boolean = false,
+    /** Connected long enough for the light to have answered: what is still unknown now, it doesn't report. */
+    val settled: Boolean = false,
+    /** The light itself has listed its smart configs; otherwise [smartConfigs] holds only what we wrote. */
+    val configsReported: Boolean = false,
     val mode: Int? = null,
     val batteryPercent: Int? = null,
     val remainingMinutes: Int? = null,
@@ -117,6 +121,7 @@ data class LightState(
             remainingMinutes = update.remainingMinutes ?: remainingMinutes,
             declaredModes = update.declaredModes ?: declaredModes,
             smartConfigs = update.smartConfigs ?: smartConfigs,
+            configsReported = configsReported || update.smartConfigs != null,
             auxBatteryPercent = update.auxBatteryPercent ?: auxBatteryPercent,
             outputOff = update.outputOff ?: outputOff,
             customModes = customs,

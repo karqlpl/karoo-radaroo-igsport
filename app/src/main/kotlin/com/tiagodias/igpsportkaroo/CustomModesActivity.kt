@@ -1,6 +1,7 @@
 package com.tiagodias.igpsportkaroo
 
 import android.app.Activity
+import android.content.Context
 import android.content.res.ColorStateList
 import android.os.Bundle
 import android.view.View
@@ -20,6 +21,7 @@ import com.tiagodias.igpsportkaroo.protocol.CustomChange
 import com.tiagodias.igpsportkaroo.protocol.CustomModeConfig
 import com.tiagodias.igpsportkaroo.protocol.LightState
 import com.tiagodias.igpsportkaroo.ui.CustomEditor
+import com.tiagodias.igpsportkaroo.ui.Language
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
@@ -54,6 +56,11 @@ class CustomModesActivity : Activity() {
 
     /** The slider the user is dragging: never overwritten from the light's state until it is released. */
     private var dragging: CustomEditor.Key? = null
+
+    override fun attachBaseContext(newBase: Context) {
+        Language.current = Settings(newBase).language
+        super.attachBaseContext(Language.current.wrap(newBase))
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -109,15 +116,19 @@ class CustomModesActivity : Activity() {
         status.visibility = if (state.connected) View.GONE else View.VISIBLE
         // Snapshot before any edit control exists, so the first config kept is the one read from the light (D3).
         state.customModes.values.forEach(settings::rememberCustomOriginal)
-        val editor = CustomEditor.from(state, customSlot, customSlot?.let(settings::customOriginal))
+        val editor = CustomEditor.from(state, customSlot, customSlot?.let(settings::customOriginal), Language.current)
         // Kept while no slot is known (a state reset), so the rider's choice survives a reconnect.
         editor.slot?.let { customSlot = it }
-        // Until the light has said which modes it has, the status line (or nothing) shows, not "no custom modes".
-        val unknown = editor.slot == null && (!state.connected || state.declaredModes.isEmpty())
-        val shape = listOf(unknown, editor.slots, editor.slot, editor.reading, editor.patterns.map { it.subtype }, editor.sliders.map { it.key })
+        val empty = when {
+            !state.connected -> R.string.custom_not_connected
+            !state.settled && state.declaredModes.isEmpty() -> R.string.custom_reading
+            state.declaredModes.isEmpty() -> R.string.custom_unknown
+            else -> R.string.custom_none
+        }
+        val shape = listOf(empty.takeIf { editor.slot == null }, editor.slots, editor.slot, editor.reading, editor.patterns.map { it.subtype }, editor.sliders.map { it.key })
         if (shape != renderedShape) {
             renderedShape = shape
-            build(editor, unknown)
+            build(editor, empty)
         }
         slotSpinner?.isEnabled = state.connected
         // A disabled SeekBar drops the rest of the gesture (onStopTrackingTouch never runs): let go of the drag, so
@@ -142,7 +153,7 @@ class CustomModesActivity : Activity() {
         }
     }
 
-    private fun build(editor: CustomEditor, unknown: Boolean) {
+    private fun build(editor: CustomEditor, empty: Int) {
         // Forget the old controls first: removing a SeekBar mid-drag cancels its gesture, and that must not write.
         seekBars.clear()
         patternButtons.clear()
@@ -151,8 +162,9 @@ class CustomModesActivity : Activity() {
         custom.removeAllViews()
         val slot = editor.slot
         if (slot == null) {
-            custom.addView(pageText(size = 15f).apply { setText(if (unknown) R.string.custom_unknown else R.string.custom_none) })
-            addReadAgain()
+            custom.addView(pageText(size = 15f).apply { setText(empty) })
+            // While reading there is nothing to press; the answer (or its absence) shows in a few seconds.
+            if (empty != R.string.custom_reading) addReadAgain()
             return
         }
         if (editor.slots.size > 1) {

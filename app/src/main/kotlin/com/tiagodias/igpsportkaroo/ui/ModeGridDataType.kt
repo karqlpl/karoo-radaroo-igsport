@@ -48,7 +48,7 @@ data class GridLayout(val columns: Int, val twoLines: Boolean, val textSp: Float
         /** At most 5 columns: Glance drops a row's children past the tenth, and the gaps count too. */
         private const val MAX_COLUMNS = 5
 
-        fun of(count: Int, widthDp: Float, heightDp: Float): GridLayout {
+        fun of(count: Int, widthDp: Float, heightDp: Float, longestLine: Int = 6): GridLayout {
             val columns = when {
                 count <= 3 -> count.coerceAtLeast(1)
                 count <= 8 -> 4
@@ -59,16 +59,19 @@ data class GridLayout(val columns: Int, val twoLines: Boolean, val textSp: Float
             val cellHeight = (heightDp - FOOTER_DP - GAP_DP * (rows + 2)) / rows
             // Two lines of the smallest readable text need about 32 dp.
             val twoLines = cellHeight >= 32f
-            // Bold capitals are about 0.65 em wide and the longest line has 6 of them; a line is about 1.3 em high.
+            // Bold capitals are about 0.65 em wide and the longest line has at least 6 of them; a line is about 1.3 em high.
             val byHeight = cellHeight / (if (twoLines) 2 else 1) / 1.3f
-            return GridLayout(columns, twoLines, minOf(cellWidth / (6 * 0.65f), byHeight).coerceIn(10f, 20f))
+            return GridLayout(columns, twoLines, minOf(cellWidth / (longestLine.coerceAtLeast(6) * 0.65f), byHeight).coerceIn(10f, 20f))
         }
     }
 }
 
 @Composable
 internal fun ModeGrid(ui: FieldUi, interactive: Boolean, size: DpSize) {
-    val layout = GridLayout.of(ui.modes.size, size.width.value, size.height.value)
+    val layout = GridLayout.of(
+        ui.modes.size, size.width.value, size.height.value,
+        longestLine = ui.modes.maxOf { mode -> mode.label.lines().maxOf(String::length) },
+    )
     val gap = GridLayout.GAP_DP.dp
     Column(modifier = GlanceModifier.fillMaxSize().background(Color.Black).padding(gap)) {
         ui.modes.chunked(layout.columns).forEach { row ->

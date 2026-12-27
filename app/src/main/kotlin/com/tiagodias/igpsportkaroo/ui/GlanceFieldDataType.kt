@@ -47,7 +47,7 @@ abstract class GlanceFieldDataType(extension: String, typeId: String) : DataType
             )
             while (isActive) {
                 val state = if (config.preview) PREVIEW_STATE else LightHub.session?.state?.value ?: LightState()
-                val ui = FieldUi.from(state)
+                val ui = FieldUi.from(state, Language.current)
                 // Poll fast so a tap shows on the next open render window; the gate keeps renders >= 950 ms apart.
                 gate.offer(ui) {
                     val views = glance.compose(context, size) { Content(it, interactive = !config.preview, size) }

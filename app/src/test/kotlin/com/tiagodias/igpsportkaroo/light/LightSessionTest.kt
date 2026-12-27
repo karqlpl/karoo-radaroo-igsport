@@ -168,6 +168,7 @@ class LightSessionTest {
                 hex(IgpsProtocol.readCurrentMode()),
                 hex(IgpsProtocol.readBattery()),
                 hex(IgpsProtocol.readRemainingTime()),
+                hex(IgpsProtocol.readLegacyRemainingTime()),
                 hex(IgpsProtocol.readSmartConfigs()),
             ),
             link.sent,
@@ -271,7 +272,7 @@ class LightSessionTest {
         advanceTimeBy(3_001)
         link.sent.clear()
         advanceTimeBy(60_001)
-        assertEquals(listOf(hex(IgpsProtocol.readBattery()), hex(IgpsProtocol.readRemainingTime())), link.sent)
+        assertEquals(listOf(hex(IgpsProtocol.readBattery()), hex(IgpsProtocol.readRemainingTime()), hex(IgpsProtocol.readLegacyRemainingTime())), link.sent)
     }
 
     @Test
@@ -287,6 +288,22 @@ class LightSessionTest {
         link.sent.clear()
         advanceTimeBy(60_001)
         assertEquals(hex(IgpsProtocol.readSupportedModes()), link.sent.first())
+    }
+
+    @Test
+    fun `the standard battery level counts, and settled marks that the answers are in`() = runTest {
+        val link = FakeLink()
+        val session = connectedSession(link)
+        link.events.tryEmit(LinkEvent.Battery(64))
+        runCurrent()
+        assertEquals(64, session.state.value.batteryPercent)
+        assertFalse(session.state.value.settled)
+        advanceTimeBy(6_001)
+        assertTrue(session.state.value.settled)
+        session.refresh()
+        assertFalse(session.state.value.settled)
+        advanceTimeBy(3_001)
+        assertTrue(session.state.value.settled)
     }
 
     @Test

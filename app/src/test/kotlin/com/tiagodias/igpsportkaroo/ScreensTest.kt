@@ -21,6 +21,7 @@ import com.tiagodias.igpsportkaroo.protocol.Crc8
 import com.tiagodias.igpsportkaroo.protocol.Hex
 import com.tiagodias.igpsportkaroo.protocol.ProtoWire
 import com.tiagodias.igpsportkaroo.ui.FieldUi
+import com.tiagodias.igpsportkaroo.ui.Language
 import com.tiagodias.igpsportkaroo.ui.LightField
 import com.tiagodias.igpsportkaroo.ui.ModeGrid
 import kotlinx.coroutines.CoroutineScope
@@ -83,6 +84,7 @@ class ScreensTest {
         LightHub.session?.stop()
         LightHub.session = null
         scope.cancel()
+        Language.current = Language.EN
     }
 
     private fun declare(vararg modes: Int) =
@@ -132,8 +134,7 @@ class ScreensTest {
     @Test
     fun `custom page is never blank`() {
         val page = open(CustomModesActivity::class.java)
-        page.button("Read again")
-        assertTrue(page.all().filterIsInstance<TextView>().any { it.text.toString() == page.getString(R.string.custom_unknown) })
+        assertTrue(page.all().filterIsInstance<TextView>().any { it.text.toString() == page.getString(R.string.custom_reading) })
         savePage(page, "custom-unknown")
     }
 
@@ -149,11 +150,45 @@ class ScreensTest {
         savePage(page, "custom")
     }
 
+    /** A light that is connected but answers nothing at all. */
+    private fun silentLight() {
+        LightHub.session!!.stop()
+        val silent = Link()
+        LightHub.session = LightSession(silent, "addr", scope).also { it.start() }
+        silent.events.tryEmit(LinkEvent.Connected)
+        Thread.sleep(6_500) // the session's own clock is real here
+    }
+
+    @Test
+    fun `a silent light still leaves usable, explained pages, in Polish`() {
+        val context = RuntimeEnvironment.getApplication()
+        silentLight()
+        Settings(context).language = Language.PL
+        val page = open(MainActivity::class.java)
+        assertTrue(page.button("KOMETA").isEnabled)
+        page.all().filterIsInstance<Button>().first { it.text.toString() == "Wł." }.performClick()
+        assertEquals(1, LightHub.session!!.state.value.smartConfigs[7])
+        savePage(page, "app-pl")
+        val custom = open(CustomModesActivity::class.java)
+        custom.button("Odczytaj ponownie")
+        savePage(custom, "custom-pl")
+        page.button("English").performClick()
+        assertEquals(Language.EN, Settings(context).language)
+    }
+
     @OptIn(ExperimentalGlanceRemoteViewsApi::class)
     @Test
     fun `ride fields draw`() {
-        val context = RuntimeEnvironment.getApplication()
+        report(5, ProtoWire.messageField(14, field(1, 200)))
         val ui = FieldUi.from(LightHub.session!!.state.value)
+        assertEquals("78%  ·  3h 20m left", ui.footer)
+        drawFields(ui, "")
+        drawFields(FieldUi.from(LightHub.session!!.state.value, Language.PL), "-pl")
+    }
+
+    @OptIn(ExperimentalGlanceRemoteViewsApi::class)
+    private fun drawFields(ui: FieldUi, suffix: String) {
+        val context = RuntimeEnvironment.getApplication()
         listOf("field-all-modes" to 180, "field-controls" to 110).forEach { (name, height) ->
             val size = DpSize(320.dp, height.dp)
             val remote = runBlocking {
@@ -164,7 +199,7 @@ class ScreensTest {
             val h = (height * 1.5f).toInt()
             parent.measure(View.MeasureSpec.makeMeasureSpec(480, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(h, View.MeasureSpec.EXACTLY))
             parent.layout(0, 0, 480, h)
-            save(parent, name)
+            save(parent, name + suffix)
         }
     }
 }

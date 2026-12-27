@@ -7,7 +7,7 @@ import com.tiagodias.igpsportkaroo.protocol.LightState
  * Pure view model of the ride fields: SOLID / FLASH / EFFECT / OFF (AUTO instead of EFFECT on a light that has
  * auto light but no effects, both when it has both) + a battery/run-time footer, one button per mode ([modes]), plus the compact field's one-cell status ([statusShort]) and each button's short texts.
  */
-data class FieldUi(val buttons: List<Button>, val footer: String, val connected: Boolean, val statusShort: String, val modes: List<ModeButton>) {
+data class FieldUi(val buttons: List<Button>, val footer: String, val connected: Boolean, val statusShort: String, val modes: List<ModeButton>, val language: Language = Language.EN) {
     enum class Kind { SOLID, FLASH, EFFECT, AUTO, OFF }
 
     /** One mode's own button on the all-modes field. [label] may hold a line break; [shortLabel] is one line. */
@@ -36,13 +36,13 @@ data class FieldUi(val buttons: List<Button>, val footer: String, val connected:
     /** The app page's status line: the active button ("SOLID · HIGH", "AUTO · HIGH", "OFF") or the search state. */
     val headline: String
         get() {
-            if (!connected) return "Searching for light…"
-            val active = buttons.firstOrNull { it.active } ?: return "Connected"
+            if (!connected) return language.text("Searching for light…")
+            val active = buttons.firstOrNull { it.active } ?: return language.text("Connected")
             return if (active.detail.isEmpty()) active.label else "${active.label} · ${active.detail}"
         }
 
     companion object {
-        fun from(state: LightState): FieldUi {
+        fun from(state: LightState, language: Language = Language.EN): FieldUi {
             val effects = !state.hasAutoLight || LightModes.effectLevels(state.declaredModes.keys.toList()).isNotEmpty()
             val buttons = listOfNotNull(
                 solid(state),
@@ -50,28 +50,39 @@ data class FieldUi(val buttons: List<Button>, val footer: String, val connected:
                 if (effects) effect(state) else null,
                 if (state.hasAutoLight) auto(state) else null,
                 off(state),
-            )
+            ).map { it.translated(language) }
             val battery = state.batteryPercent?.let { "$it%" }
             val footer = when {
-                !state.connected -> "Searching for light… tap to retry"
-                state.poweredOff -> listOfNotNull("Light off", battery).joinToString(SEPARATOR)
-                else -> listOfNotNull(battery, state.remainingMinutes?.let { "${formatMinutes(it)} left" })
-                    .joinToString(SEPARATOR).ifEmpty { "Connected" }
+                !state.connected -> language.text("Searching for light… tap to retry")
+                state.poweredOff -> listOfNotNull(language.text("Light off"), battery).joinToString(SEPARATOR)
+                else -> listOfNotNull(battery, state.remainingMinutes?.let { language.timeLeft(formatMinutes(it)) })
+                    .joinToString(SEPARATOR).ifEmpty { language.text("Connected") }
             }
             // Compact status cell: battery while connected (the OFF button already shows "off"), a retry glyph otherwise.
             val statusShort = if (state.connected) battery ?: "--" else "↻"
-            return FieldUi(buttons, footer, state.connected, statusShort, modes(state))
+            return FieldUi(buttons, footer, state.connected, statusShort, modes(state, language), language)
         }
 
         /** OFF comes last; at most [MAX_MODES] modes, so the grid always has room for it. */
-        private fun modes(state: LightState): List<ModeButton> =
+        private fun modes(state: LightState, language: Language): List<ModeButton> =
             state.allModes.take(MAX_MODES).map { mode ->
-                ModeButton(mode, twoLines(state.labelOf(mode)), state.shortLabelOf(mode), manual(state) && state.mode == mode)
-            } + ModeButton(LightModes.OFF, "OFF", "OFF", state.connected && state.poweredOff)
+                ModeButton(mode, twoLines(language.text(state.labelOf(mode))), language.text(state.shortLabelOf(mode)), manual(state) && state.mode == mode)
+            } + ModeButton(LightModes.OFF, language.text("OFF"), language.text("OFF"), state.connected && state.poweredOff)
 
         /** "FLASH HI" on two lines, and WATERFALL split, so the text can be large on a narrow button. */
         private fun twoLines(label: String): String =
-            if (label == "WATERFALL") "WATER\nFALL" else label.replaceFirst(' ', '\n')
+            when (label) {
+                "WATERFALL" -> "WATER\nFALL"
+                "WODOSPAD" -> "WODO-\nSPAD"
+                else -> label.replaceFirst(' ', '\n')
+            }
+
+        private fun Button.translated(language: Language) = copy(
+            label = language.text(label),
+            detail = language.text(detail),
+            shortLabel = language.text(shortLabel),
+            shortDetail = language.text(shortDetail),
+        )
 
         private const val MAX_MODES = 14
 

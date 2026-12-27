@@ -49,7 +49,9 @@ class GattLightLink(private val context: Context) : LightLink {
     private var gatt: BluetoothGatt? = null
     private var writeChar: BluetoothGattCharacteristic? = null
     private val pending = ArrayDeque<ByteArray>()
-    private var writeInFlight = false
+    private var writeInFlight = false // or a battery read: one GATT operation at a time
+    private var batteryChar: BluetoothGattCharacteristic? = null
+    private var batteryWanted = false
     private var setupWatchdog: Job? = null
 
     override fun send(frame: ByteArray): Boolean {
@@ -61,12 +63,25 @@ class GattLightLink(private val context: Context) : LightLink {
         return true
     }
 
+    override fun readBattery() {
+        synchronized(lock) {
+            batteryWanted = true
+            pumpLocked()
+        }
+    }
+
     @Suppress("DEPRECATION") // Karoo 3 is Android 12: the API 33 write overload doesn't exist there.
     private fun pumpLocked() {
         if (writeInFlight) return
         val g = gatt ?: return
         val c = writeChar ?: return
-        val next = pending.removeFirstOrNull() ?: return
+        val next = pending.removeFirstOrNull()
+        if (next == null) {
+            // Commands go first; the battery read fills a gap between them.
+            if (batteryWanted) writeInFlight = batteryChar?.let(g::readCharacteristic) ?: false
+            batteryWanted = false
+            return
+        }
         c.writeType = BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
         c.value = next
         writeInFlight = g.writeCharacteristic(c)
@@ -79,6 +94,8 @@ class GattLightLink(private val context: Context) : LightLink {
     private fun clearLocked() {
         gatt = null
         writeChar = null
+        batteryChar = null
+        batteryWanted = false
         pending.clear()
         writeInFlight = false
         setupWatchdog?.cancel()
@@ -101,6 +118,15 @@ class GattLightLink(private val context: Context) : LightLink {
         // When the current search for the light began (elapsedRealtime); null while connected. Guarded by [lock].
         var searchStartedAt: Long? = null
         var startConnect: () -> Unit = {}
+        val discovering = AtomicReference<BluetoothGatt?>(null)
+
+        fun discover(g: BluetoothGatt) {
+            if (discovering.getAndSet(g) === g) return
+            if (!g.discoverServices()) {
+                Timber.w("discoverServices rejected; dropping the connection")
+                g.disconnect()
+            }
+        }
 
         fun scheduleRetry() {
             if (!active.get()) return
@@ -117,10 +143,15 @@ class GattLightLink(private val context: Context) : LightLink {
                     BluetoothProfile.STATE_CONNECTED -> {
                         // HIGH only for the setup round trips; dropped to LOW_POWER once notifications are on.
                         val high = g.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_HIGH)
-                        Timber.i("GATT connected (status=%d, high priority=%b); discovering services", status, high)
-                        if (!g.discoverServices()) {
-                            Timber.w("discoverServices rejected; dropping the connection")
-                            g.disconnect()
+                        Timber.i("GATT connected (status=%d, high priority=%b)", status, high)
+                        // Larger packets first: with the default 20 bytes, Android cuts off any longer notification.
+                        if (g.requestMtu(MTU)) {
+                            launch {
+                                delay(MTU_TIMEOUT_MS)
+                                if (synchronized(lock) { gatt === g }) discover(g)
+                            }
+                        } else {
+                            discover(g)
                         }
                     }
                     BluetoothProfile.STATE_DISCONNECTED -> {
@@ -133,6 +164,25 @@ class GattLightLink(private val context: Context) : LightLink {
                             scheduleRetry()
                         }
                     }
+                }
+            }
+
+            override fun onMtuChanged(g: BluetoothGatt, mtu: Int, status: Int) {
+                Timber.i("MTU %d (status=%d)", mtu, status)
+                discover(g)
+            }
+
+            // Only the pre-API-33 callback, for the same reason as onCharacteristicChanged below.
+            @Deprecated("Deprecated in Java")
+            @Suppress("DEPRECATION")
+            override fun onCharacteristicRead(g: BluetoothGatt, characteristic: BluetoothGattCharacteristic, status: Int) {
+                val percent = characteristic.value?.firstOrNull()?.toInt()?.takeIf { status == BluetoothGatt.GATT_SUCCESS && it in 0..100 }
+                Timber.i("Battery level read: %s (status=%d)", percent, status)
+                if (percent != null && characteristic.uuid == BATTERY_LEVEL) trySend(LinkEvent.Battery(percent))
+                synchronized(lock) {
+                    if (gatt !== g) return
+                    writeInFlight = false
+                    pumpLocked()
                 }
             }
 
@@ -170,6 +220,7 @@ class GattLightLink(private val context: Context) : LightLink {
                     val lowPower = g.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_LOW_POWER)
                     Timber.i("Setup done; low-power connection priority requested: %b", lowPower)
                     writeChar = pendingWriteChar.getAndSet(null)
+                    batteryChar = g.getService(BATTERY_SERVICE)?.getCharacteristic(BATTERY_LEVEL)
                     setupWatchdog?.cancel()
                     setupWatchdog = null
                     searchStartedAt = null // connected: the next search starts again in BALANCED
@@ -305,6 +356,13 @@ class GattLightLink(private val context: Context) : LightLink {
         val UART_WRITE: UUID = UUID.fromString(IgpsProtocol.UART_WRITE)
         val UART_NOTIFY: UUID = UUID.fromString(IgpsProtocol.UART_NOTIFY)
         val CCCD: UUID = UUID.fromString(IgpsProtocol.CCCD)
+        val BATTERY_SERVICE: UUID = UUID.fromString("0000180f-0000-1000-8000-00805f9b34fb")
+        val BATTERY_LEVEL: UUID = UUID.fromString("00002a19-0000-1000-8000-00805f9b34fb")
+
+        /** What a VS1800S and the iGPSPORT app settle on. */
+        const val MTU = 247
+        /** Go on with small packets when the light never answers the request. */
+        const val MTU_TIMEOUT_MS = 2_000L
 
         /** From connectGatt to the CCCD ack; a healthy setup takes 1-3 s. */
         const val SETUP_TIMEOUT_MS = 15_000L

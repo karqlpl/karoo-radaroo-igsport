@@ -46,4 +46,10 @@ class FrameAssemblerTest {
         asm.reset()
         assertEquals(listOf(ack).hex(), asm.push(ack).hex())
     }
+
+    @Test
+    fun `a cut-off frame does not swallow the ones after it`() {
+        val asm = FrameAssembler()
+        assertEquals(listOf(battery, ack).hex(), (asm.push(battery.copyOfRange(0, 20)) + asm.push(battery) + asm.push(ack)).hex())
+    }
 }

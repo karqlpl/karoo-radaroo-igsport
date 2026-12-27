@@ -6,6 +6,7 @@ import com.tiagodias.igpsportkaroo.automation.RideStart
 import com.tiagodias.igpsportkaroo.protocol.BrakeAlert
 import com.tiagodias.igpsportkaroo.protocol.CustomModeConfig
 import com.tiagodias.igpsportkaroo.protocol.CustomModeText
+import com.tiagodias.igpsportkaroo.ui.Language
 
 class Settings(context: Context) {
     private val prefs = context.getSharedPreferences("igps_settings", Context.MODE_PRIVATE)
@@ -21,6 +22,11 @@ class Settings(context: Context) {
     var offAtRideEnd: Boolean
         get() = prefs.getBoolean("off_at_ride_end", true)
         set(value) { prefs.edit().putBoolean("off_at_ride_end", value).apply() }
+
+    /** The language picked on the app page; the Karoo's own (English unless it is Polish) until then. */
+    var language: Language
+        get() = Language.of(prefs.getString("language", null)) ?: Language.system()
+        set(value) { prefs.edit().putString("language", value.code).apply() }
 
     /** The brake alert last sent from here: shown until the light has reported its own. */
     var brakeAlert: BrakeAlert?

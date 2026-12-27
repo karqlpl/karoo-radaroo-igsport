@@ -2,6 +2,7 @@ package com.tiagodias.igpsportkaroo
 
 import android.app.Activity
 import android.content.ActivityNotFoundException
+import android.content.Context
 import android.content.Intent
 import android.graphics.Typeface
 import android.net.Uri
@@ -25,6 +26,7 @@ import com.tiagodias.igpsportkaroo.protocol.LightModes
 import com.tiagodias.igpsportkaroo.protocol.LightState
 import com.tiagodias.igpsportkaroo.protocol.SmartConfig
 import com.tiagodias.igpsportkaroo.ui.FieldUi
+import com.tiagodias.igpsportkaroo.ui.Language
 import com.tiagodias.igpsportkaroo.ui.LightData
 import com.tiagodias.igpsportkaroo.ui.SmartFeatures
 import kotlinx.coroutines.Job
@@ -65,7 +67,12 @@ class MainActivity : Activity() {
 
     /** What is on screen: views are only updated when the state changes, the switch list when the features do. */
     private var renderedState: LightState? = null
-    private var renderedFeatures: List<SmartFeatures.Feature>? = null
+    private var renderedFeatures: Any? = null
+
+    override fun attachBaseContext(newBase: Context) {
+        Language.current = Settings(newBase).language
+        super.attachBaseContext(Language.current.wrap(newBase))
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -92,6 +99,7 @@ class MainActivity : Activity() {
         )
         features = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }.also(card(content, R.string.section_features)::addView)
         addRideSettings(card(content, R.string.section_ride))
+        addLanguage(card(content, R.string.section_language))
         addLightData(card(content, R.string.section_data))
         addAboutSection(card(content, R.string.section_about))
 
@@ -218,6 +226,22 @@ class MainActivity : Activity() {
         render(LightHub.session?.state?.value ?: LightState())
     }
 
+    private fun addLanguage(content: LinearLayout) {
+        val buttons = listOf(Language.EN to "English", Language.PL to "Polski").map { (language, name) ->
+            pageButton().apply {
+                text = name
+                setActive(language == Language.current)
+                setOnClickListener {
+                    if (language == Language.current) return@setOnClickListener
+                    settings.language = language
+                    recreate()
+                }
+            }
+        }
+        addGrid(content, buttons, buttons.size)
+        content.addView(pageNote(R.string.language_note))
+    }
+
     /** What the light itself reports, as it sent it: enough to work out a missing mode or feature from a photo. */
     private fun addLightData(content: LinearLayout) {
         content.addView(pageNote(R.string.data_note))
@@ -231,17 +255,20 @@ class MainActivity : Activity() {
                 setText(R.string.data_show)
                 setOnClickListener {
                     LightHub.session?.refresh()
-                    lightData.text = LightData.describe(LightHub.session?.state?.value ?: LightState(), LightHub.session?.lastFrames().orEmpty())
+                    showLightData()
                     lightData.visibility = View.VISIBLE
                     // Once more when the answers to the reads above are in.
-                    lightData.postDelayed({
-                        lightData.text = LightData.describe(LightHub.session?.state?.value ?: LightState(), LightHub.session?.lastFrames().orEmpty())
-                    }, DATA_WAIT_MS)
+                    lightData.postDelayed(::showLightData, DATA_WAIT_MS)
                 }
             },
             wideButton(),
         )
         content.addView(lightData)
+    }
+
+    private fun showLightData() {
+        val session = LightHub.session
+        lightData.text = LightData.describe(session?.state?.value ?: LightState(), session?.lastFrames().orEmpty(), session?.received().orEmpty())
     }
 
     private fun addRideSettings(content: LinearLayout) {
@@ -273,7 +300,7 @@ class MainActivity : Activity() {
         when (it) {
             RideStart.None -> getString(R.string.none)
             RideStart.Auto -> getString(R.string.ride_start_auto)
-            is RideStart.Mode -> LightModes.label(it.mode, customs)
+            is RideStart.Mode -> Language.current.text(LightModes.label(it.mode, customs))
         }
     }
 
@@ -312,10 +339,11 @@ class MainActivity : Activity() {
     private fun render(state: LightState) {
         if (state == renderedState) return
         renderedState = state
-        val ui = FieldUi.from(state)
+        val ui = FieldUi.from(state, Language.current)
         headline.text = ui.headline
         // While searching the headline says so; the field's "tap to retry" footer is the Retry button here.
-        footer.text = if (ui.connected) ui.footer else ""
+        footer.text = if (ui.connected && ui.footer != ui.headline) ui.footer else ""
+        footer.visibility = if (footer.text.isEmpty()) View.GONE else View.VISIBLE
         // The light doesn't report when auto light dims or switches off its output (seen on a VS1200S), so this
         // is the only place that warns about it, instead of showing unreliable numbers on the buttons.
         val showAutoNote = ui.connected && state.autoLightOn
@@ -329,14 +357,27 @@ class MainActivity : Activity() {
     }
 
     private fun renderFeatures(state: LightState) {
-        val visible = SmartFeatures.visible(state.smartConfigs)
-        if (visible != renderedFeatures) {
-            renderedFeatures = visible
+        val offered = SmartFeatures.offered(state)
+        val unknown = offered.filter { it.id !in state.smartConfigs }
+        val message = when {
+            offered.isEmpty() && !state.connected -> R.string.features_not_connected
+            offered.isEmpty() && !state.settled -> R.string.custom_reading
+            offered.isEmpty() -> R.string.features_none
+            !state.configsReported -> R.string.features_unreported
+            else -> R.string.features_note
+        }
+        val shape = Triple(offered, unknown, message)
+        if (shape != renderedFeatures) {
+            renderedFeatures = shape
             features.removeAllViews()
             featureSwitches.clear()
             featureHints.clear()
-            if (visible.isEmpty()) features.addView(text(size = 14f).apply { setText(R.string.features_unknown) })
-            visible.forEach { feature ->
+            features.addView(pageNote(message))
+            offered.forEach { feature ->
+                if (feature in unknown) {
+                    addUnknownFeature(feature)
+                    return@forEach
+                }
                 featureSwitches[feature.id] = pageSwitch(feature.label).also(features::addView)
                 feature.subtitle?.let { features.addView(pageNote(it)) }
                 if (feature.id == SmartConfig.AUTO_SLEEP) {
@@ -363,6 +404,23 @@ class MainActivity : Activity() {
                 if (!sent) renderedState = null
             }
         }
+    }
+
+    /** The light hasn't said whether it is on, so no switch pretends to know: two buttons, and a switch once set. */
+    private fun addUnknownFeature(feature: SmartFeatures.Feature) {
+        features.addView(text(size = 16f).apply { setText(feature.label); setPadding(0, dp(12), 0, 0) })
+        feature.subtitle?.let { features.addView(pageNote(it)) }
+        val buttons = listOf(R.string.brake_off to false, R.string.feature_on to true).map { (label, on) ->
+            pageButton().apply {
+                setText(label)
+                setOnClickListener {
+                    val sent = LightHub.session?.setSmartConfig(feature.id, on) ?: false
+                    Timber.i("App page: smart config %d -> %b (sent=%b)", feature.id, on, sent)
+                    refreshNow()
+                }
+            }
+        }
+        addGrid(features, buttons, buttons.size)
     }
 
     private fun settingSwitch(label: Int, checked: Boolean, onChange: (Boolean) -> Unit) = pageSwitch(label).apply {

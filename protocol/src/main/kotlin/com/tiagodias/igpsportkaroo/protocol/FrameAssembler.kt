@@ -18,6 +18,11 @@ class FrameAssembler {
             }
             val need = IgpsProtocol.expectedLength(buffer)
             if (buffer.size < need) break
+            // Its end never came (a cut-off notification), so other frames are in it: look for them instead.
+            if (need > IgpsProtocol.HEADER_LEN && IgpsProtocol.payload(buffer) == null) {
+                buffer = buffer.copyOfRange(1, buffer.size)
+                continue
+            }
             frames += buffer.copyOfRange(0, need)
             buffer = buffer.copyOfRange(need, buffer.size)
         }

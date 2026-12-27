@@ -43,7 +43,7 @@ data class CustomEditor(
         private val PATTERN_LABELS = mapOf(CustomMode.STEADY to "Steady", CustomMode.FLASH to "Flash", CustomMode.BREATH to "Breath")
         private val CHANNEL_LABELS = mapOf(CustomMode.MAIN to "Main light", CustomMode.LOW_BEAM to "Low beam", CustomMode.HIGH_BEAM to "High beam")
 
-        fun from(state: LightState, requestedSlot: Int?, original: CustomModeConfig?): CustomEditor {
+        fun from(state: LightState, requestedSlot: Int?, original: CustomModeConfig?, language: Language = Language.EN): CustomEditor {
             // Also the slots the light sent a config for without declaring them.
             val modes = (state.declaredModes.keys + state.customModes.keys).filter { it in CustomMode.SLOTS }
             val slot = requestedSlot?.takeIf { it in modes } ?: modes.firstOrNull()
@@ -54,20 +54,20 @@ data class CustomEditor(
             val lights = active?.lights.orEmpty().distinctBy { it.lightNum }.sortedByDescending { it.lightNum }
             val sliders = buildList {
                 lights.forEach { light ->
-                    val label = if (lights.size == 1) "Brightness" else CHANNEL_LABELS[light.lightNum] ?: "Light ${light.lightNum}"
+                    val label = language.text(if (lights.size == 1) "Brightness" else CHANNEL_LABELS[light.lightNum] ?: "Light ${light.lightNum}")
                     add(Slider(Key.Brightness(light.lightNum), label, BRIGHTNESS, light.pct.coerceIn(BRIGHTNESS), "%"))
                 }
                 if (active != null && active.subtype == CustomMode.FLASH) {
-                    add(Slider(Key.Cycle, "Cycle", CustomMode.CYCLE_SECONDS, (active.cycleSeconds ?: 0).coerceIn(CustomMode.CYCLE_SECONDS), " s"))
-                    add(Slider(Key.Ratio, "Lighting time", CustomMode.RATIO_PERCENT, (active.ratioPercent ?: 0).coerceIn(CustomMode.RATIO_PERCENT), "%"))
+                    add(Slider(Key.Cycle, language.text("Cycle"), CustomMode.CYCLE_SECONDS, (active.cycleSeconds ?: 0).coerceIn(CustomMode.CYCLE_SECONDS), " s"))
+                    add(Slider(Key.Ratio, language.text("Lighting time"), CustomMode.RATIO_PERCENT, (active.ratioPercent ?: 0).coerceIn(CustomMode.RATIO_PERCENT), "%"))
                 }
             }
             return CustomEditor(
-                slots = modes.map { Slot(it, "CUSTOM ${CustomMode.number(it)}") },
+                slots = modes.map { Slot(it, language.text("CUSTOM ${CustomMode.number(it)}")) },
                 slot = slot,
                 reading = slot != null && config == null,
                 patterns = config?.patterns.orEmpty().filter { it.subtype in CustomMode.SUBTYPES }.sortedBy { it.subtype }
-                    .map { PatternChoice(it.subtype, PATTERN_LABELS[it.subtype] ?: "Pattern ${it.subtype}", it.subtype == config?.selected) },
+                    .map { PatternChoice(it.subtype, language.text(PATTERN_LABELS[it.subtype] ?: "Pattern ${it.subtype}"), it.subtype == config?.selected) },
                 sliders = sliders,
                 canPreview = state.connected && config != null,
                 canRestore = state.connected && config != null && original != null && original.mode == slot && restorable(config, original),

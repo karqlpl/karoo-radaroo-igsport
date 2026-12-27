@@ -61,6 +61,10 @@ class LightSession(
     private val assembler = FrameAssembler()
     private val lastFrames = ConcurrentHashMap<String, String>()
     private val dimTracker = AutoDimTracker()
+    @Volatile
+    private var packets = 0
+    @Volatile
+    private var largestPacket = 0
     private var job: Job? = null
     private val commandLock = Any()
     private var offCommandAt: Long? = null
@@ -123,7 +127,7 @@ class LightSession(
                 LinkEvent.Connected -> {
                     assembler.reset()
                     command {
-                        val connected = _state.value.copy(connected = true)
+                        val connected = _state.value.copy(connected = true, settled = false)
                         _state.value = if (sleepPause == SleepPause.PAUSED) {
                             // It couldn't sleep, so it is most likely still in our OFF: its answer to the mode
                             // read-back below (its remembered mode) must not end that, like the echo after OFF.
@@ -139,13 +143,16 @@ class LightSession(
                     refreshAll()
                     poller?.cancel()
                     poller = launch {
+                        launch {
+                            delay(2 * READ_MORE_DELAY_MS)
+                            settle()
+                        }
                         delay(READ_MORE_DELAY_MS)
                         readMore()
                         while (true) {
                             delay(pollIntervalMs)
                             if (_state.value.declaredModes.isEmpty()) link.send(IgpsProtocol.readSupportedModes())
-                            link.send(IgpsProtocol.readBattery())
-                            link.send(IgpsProtocol.readRemainingTime())
+                            readPower()
                         }
                     }
                 }
@@ -154,21 +161,26 @@ class LightSession(
                     synchronized(commandLock) {
                         // The next connection starts a fresh "full" reference: an old one might no longer apply.
                         dimTracker.reset()
-                        _state.value = _state.value.copy(connected = false)
+                        _state.value = _state.value.copy(connected = false, settled = false)
                     }
                 }
-                is LinkEvent.Fragment -> assembler.push(event.bytes).forEach { frame ->
-                    val update = IgpsProtocol.parseFrame(frame)
-                    if (frame.size > 2) lastFrames["%02X/%02X/%02X".format(frame[0], frame[1], frame[2])] = Hex.encode(frame)
-                    frameLog?.invoke("rx ${Hex.encode(frame)} -> $update")
-                    update?.let { u -> command { onReport(u) } }
-                    // Each declared custom slot's config decides whether it is SOLID or FLASH and how it's labelled.
-                    update?.declaredModes?.keys?.filter { it in CustomMode.SLOTS }?.forEach {
-                        link.send(IgpsProtocol.readCustomMode(it))
-                    }
+                is LinkEvent.Battery -> command { onReport(LightUpdate(batteryPercent = event.percent)) }
+                is LinkEvent.Fragment -> {
+                    packets++
+                    largestPacket = maxOf(largestPacket, event.bytes.size)
+                    onFragment(event.bytes)
                 }
             }
         }
+    }
+
+    private fun onFragment(bytes: ByteArray) = assembler.push(bytes).forEach { frame ->
+        val update = IgpsProtocol.parseFrame(frame)
+        if (frame.size > 2) lastFrames["%02X/%02X/%02X".format(frame[0], frame[1], frame[2])] = Hex.encode(frame)
+        frameLog?.invoke("rx ${Hex.encode(frame)} -> $update")
+        update?.let { u -> command { onReport(u) } }
+        // Each declared custom slot's config decides whether it is SOLID or FLASH and how it's labelled.
+        update?.declaredModes?.keys?.filter { it in CustomMode.SLOTS }?.forEach { link.send(IgpsProtocol.readCustomMode(it)) }
     }
 
     /**
@@ -379,9 +391,21 @@ class LightSession(
     /** Asks the light for everything again, custom slots included. */
     fun refresh() {
         if (!_state.value.connected) return
+        synchronized(commandLock) { _state.value = _state.value.copy(settled = false) }
         refreshAll()
         readMore()
+        scope.launch {
+            delay(READ_MORE_DELAY_MS)
+            settle()
+        }
     }
+
+    private fun settle() = synchronized(commandLock) {
+        if (_state.value.connected) _state.value = _state.value.copy(settled = true)
+    }
+
+    /** How much the light has sent at all, for "Light data": none means it isn't answering. */
+    fun received(): String = "$packets packets, largest $largestPacket bytes"
 
     /** The last frame of each kind the light sent (type and sub-service to hex), for the app page's "Light data". */
     fun lastFrames(): Map<String, String> = lastFrames.toSortedMap()
@@ -472,9 +496,16 @@ class LightSession(
     private fun refreshAll() {
         link.send(IgpsProtocol.readSupportedModes())
         link.send(IgpsProtocol.readCurrentMode())
+        readPower()
+        link.send(IgpsProtocol.readSmartConfigs())
+    }
+
+    /** Battery and run time, each asked for in both ways the family knows: an SR mini answers the standard / older one. */
+    private fun readPower() {
         link.send(IgpsProtocol.readBattery())
         link.send(IgpsProtocol.readRemainingTime())
-        link.send(IgpsProtocol.readSmartConfigs())
+        link.send(IgpsProtocol.readLegacyRemainingTime())
+        link.readBattery()
     }
 
     /**

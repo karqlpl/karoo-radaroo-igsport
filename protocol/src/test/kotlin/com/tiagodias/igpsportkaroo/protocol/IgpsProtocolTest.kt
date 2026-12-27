@@ -296,4 +296,22 @@ class IgpsProtocolTest {
         assertEquals(BrakeAlert.OFF, read(entry(2, 0, 1)))
         assertNull(read(entry(1, 1, 1)))
     }
+
+    @Test
+    fun `asks for and reads the run time over the older service`() {
+        assertEquals(105, IgpsProtocol.readLegacyRemainingTime()[1].toInt())
+        assertEquals("08 69 10 02 18 12", Hex.encode(IgpsProtocol.readLegacyRemainingTime().copyOfRange(20, 26)))
+        fun read(minutes: Long): LightUpdate? {
+            val payload = ProtoWire.varintField(1, 105) + ProtoWire.varintField(2, 2) + ProtoWire.varintField(3, 18) +
+                ProtoWire.messageField(5, ProtoWire.varintField(8, minutes))
+            val header = reply(18, ByteArray(0)).copyOfRange(0, 20)
+            header[1] = 105
+            header[8] = payload.size.toByte()
+            header[9] = Crc8.maxim(payload).toByte()
+            header[19] = Crc8.maxim(header, 0, 19).toByte()
+            return IgpsProtocol.parseFrame(header + payload)
+        }
+        assertEquals(200, read(200)?.remainingMinutes)
+        assertNull(read(0xFFFFFFFFL)) // -1: not available
+    }
 }

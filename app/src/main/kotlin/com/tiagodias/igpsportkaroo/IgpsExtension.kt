@@ -11,6 +11,7 @@ import com.tiagodias.igpsportkaroo.light.LightHub
 import com.tiagodias.igpsportkaroo.light.LightSession
 import com.tiagodias.igpsportkaroo.protocol.LightModes
 import com.tiagodias.igpsportkaroo.ui.CompactLightFieldDataType
+import com.tiagodias.igpsportkaroo.ui.Language
 import com.tiagodias.igpsportkaroo.ui.LightBatteryDataType
 import com.tiagodias.igpsportkaroo.ui.LightFieldDataType
 import com.tiagodias.igpsportkaroo.ui.ModeGridDataType
@@ -86,6 +87,7 @@ class IgpsExtension : KarooExtension(EXTENSION_ID, BuildConfig.VERSION_NAME) {
     override fun onCreate() {
         super.onCreate()
         if (BuildConfig.DEBUG && Timber.forest().isEmpty()) Timber.plant(Timber.DebugTree())
+        Language.current = settings.language
         karooSystem = KarooSystemService(applicationContext)
         karooSystem.connect { connected ->
             if (!connected) return@connect
@@ -102,14 +104,17 @@ class IgpsExtension : KarooExtension(EXTENSION_ID, BuildConfig.VERSION_NAME) {
                 karooSystem.dispatch(
                     SystemNotification(
                         id = "igps-permissions",
-                        message = getString(R.string.perm_needed),
-                        action = getString(R.string.open_settings),
+                        message = text(R.string.perm_needed),
+                        action = text(R.string.open_settings),
                         actionIntent = SETTINGS_ACTION,
                     ),
                 )
             }
         }
     }
+
+    /** A text in the language picked on the app page, which can change while this service runs. */
+    private fun text(id: Int, vararg args: Any): String = Language.current.wrap(this).getString(id, *args)
 
     /** Sensors → Add sensor: report every iGPSPORT light we can hear. */
     override fun startScan(emitter: Emitter<Device>) {
@@ -234,8 +239,8 @@ class IgpsExtension : KarooExtension(EXTENSION_ID, BuildConfig.VERSION_NAME) {
             karooSystem.dispatch(
                 SystemNotification(
                     id = "igps-open-controls",
-                    message = getString(R.string.control_title),
-                    action = getString(R.string.open_settings),
+                    message = text(R.string.control_title),
+                    action = text(R.string.open_settings),
                     actionIntent = SETTINGS_ACTION,
                 ),
             )
@@ -268,8 +273,8 @@ class IgpsExtension : KarooExtension(EXTENSION_ID, BuildConfig.VERSION_NAME) {
                         InRideAlert(
                             id = "igps-low-battery",
                             icon = R.drawable.ic_light_glyph,
-                            title = getString(R.string.low_battery_title, command.percent),
-                            detail = getString(R.string.low_battery_detail),
+                            title = text(R.string.low_battery_title, command.percent),
+                            detail = text(R.string.low_battery_detail),
                             autoDismissMs = 10_000L,
                             backgroundColor = R.color.alert_background,
                             textColor = R.color.alert_text,
@@ -298,9 +303,9 @@ class IgpsExtension : KarooExtension(EXTENSION_ID, BuildConfig.VERSION_NAME) {
         }
     }
 
-    /** The current session once its light is connected and has reported its modes, else null. */
+    /** The current session once its light is connected and has reported its modes (or had the time to), else null. */
     private fun readySession(): LightSession? =
-        LightHub.session?.takeIf { session -> session.state.value.let { it.connected && it.declaredModes.isNotEmpty() } }
+        LightHub.session?.takeIf { session -> session.state.value.let { it.connected && (it.declaredModes.isNotEmpty() || it.settled) } }
 
     override fun onDestroy() {
         rideStateConsumer?.let(karooSystem::removeConsumer)

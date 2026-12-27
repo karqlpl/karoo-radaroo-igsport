@@ -25,6 +25,19 @@ object SmartFeatures {
         Feature(SmartConfig.TEAM_RIDE, R.string.feature_team, null),
     )
 
+    /** What an SR mini is known to accept, even if it never lists its settings. */
+    private val CONFIRMED = setOf(SmartConfig.RADAR, SmartConfig.RADAR_WARN, SmartConfig.TEAM_RIDE)
+
+    /**
+     * The features to show: the light's own list, or, once it has had the time to send one and didn't, the
+     * confirmed ones. Those have no known status until the rider sets them.
+     */
+    fun offered(state: LightState): List<Feature> = when {
+        state.configsReported -> visible(state.smartConfigs)
+        state.settled -> ALL.filter { it.id in CONFIRMED }
+        else -> emptyList()
+    }
+
     /** The features the light declares in [configs] (id to status), in the app page's order; unknown ids are hidden. */
     fun visible(configs: Map<Int, Int>): List<Feature> = ALL.filter { it.id in configs }
 

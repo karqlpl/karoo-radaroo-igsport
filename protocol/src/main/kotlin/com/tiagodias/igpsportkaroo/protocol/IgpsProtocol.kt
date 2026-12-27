@@ -31,6 +31,11 @@ object IgpsProtocol {
     private const val SERVICE_LIGHT = 106
     /** The VS1200S's second service (0x6B): only its sub-7 battery report is understood. */
     private const val SERVICE_AUX = 107
+    /** The family's older light service: an SR mini reports its run time here. */
+    private const val SERVICE_LEGACY_LIGHT = 105
+    private const val SUB_LEGACY_REMAINING_TIME = 18
+    private const val F_LEGACY_MESSAGE = 5
+    private const val F_LEGACY_REMAINING_TIME = 8
     private const val OP_WRITE = 1
     private const val OP_READ = 2
 
@@ -64,6 +69,7 @@ object IgpsProtocol {
     fun readSupportedModes(): ByteArray = message(SUB_MODE_SUPPORTED, OP_READ)
     fun readCurrentMode(): ByteArray = message(SUB_MODE_CURRENT, OP_READ)
     fun readRemainingTime(): ByteArray = message(SUB_REMAINING_TIME, OP_READ)
+    fun readLegacyRemainingTime(): ByteArray = message(SUB_LEGACY_REMAINING_TIME, OP_READ, service = SERVICE_LEGACY_LIGHT)
     fun readBattery(): ByteArray = message(SUB_BATTERY, OP_READ)
     fun readRideConfig(): ByteArray = message(SUB_RIDE_CONFIG, OP_READ)
     fun readSmartConfigs(): ByteArray = message(SUB_SMART_CONFIG, OP_READ)
@@ -139,15 +145,15 @@ object IgpsProtocol {
     private fun optionalVarint(field: Int, value: Int): ByteArray =
         if (value == 0) ByteArray(0) else ProtoWire.varintField(field, value.toLong())
 
-    private fun message(sub: Int, op: Int, body: ByteArray = ByteArray(0)): ByteArray {
-        val payload = ProtoWire.varintField(F_SERVICE, SERVICE_LIGHT.toLong()) +
+    private fun message(sub: Int, op: Int, body: ByteArray = ByteArray(0), service: Int = SERVICE_LIGHT): ByteArray {
+        val payload = ProtoWire.varintField(F_SERVICE, service.toLong()) +
             ProtoWire.varintField(F_OPERATE, op.toLong()) +
             ProtoWire.varintField(F_SUB, sub.toLong()) +
             body
         require(payload.size <= 0xFF) { "payload too long: ${payload.size}" }
         val header = ByteArray(HEADER_LEN) { 0xFF.toByte() }
         header[0] = TYPE_DATA.toByte()
-        header[1] = SERVICE_LIGHT.toByte()
+        header[1] = service.toByte()
         header[2] = sub.toByte()
         header[4] = op.toByte()
         header[7] = 0
@@ -189,6 +195,10 @@ object IgpsProtocol {
         if (service == SERVICE_AUX && bytes[0].toInt() == TYPE_STATE && (bytes[2].toInt() and 0xFF) == SUB_AUX_BATTERY) {
             return LightUpdate(auxBatteryPercent = bytes[7].toInt() and 0xFF)
         }
+        if (service == SERVICE_LEGACY_LIGHT && bytes[0].toInt() == TYPE_DATA) {
+            val message = payload(bytes)?.let(ProtoWire::parse)?.message(F_LEGACY_MESSAGE)?.let(ProtoWire::parse)
+            return message?.varint(F_LEGACY_REMAINING_TIME)?.let(::minutes)?.let { LightUpdate(remainingMinutes = it) }
+        }
         if (service != SERVICE_LIGHT) return null
         return when (bytes[0].toInt()) {
             TYPE_STATE -> parseState(bytes)
@@ -213,12 +223,18 @@ object IgpsProtocol {
         else -> null
     }
 
-    private fun parseData(bytes: ByteArray): LightUpdate? {
+    /** A data frame's payload; null when it is cut short or its checksum is wrong. */
+    fun payload(bytes: ByteArray): ByteArray? {
         val length = payloadLength(bytes)
         if (bytes.size < HEADER_LEN + length) return null
-        val payload = bytes.copyOfRange(HEADER_LEN, HEADER_LEN + length)
-        if (Crc8.maxim(payload) != (bytes[9].toInt() and 0xFF)) return null
-        val fields = ProtoWire.parse(payload) ?: return null
+        return bytes.copyOfRange(HEADER_LEN, HEADER_LEN + length).takeIf { Crc8.maxim(it) == (bytes[9].toInt() and 0xFF) }
+    }
+
+    /** A run time in minutes; null for the light's "not available" (-1). */
+    private fun minutes(value: Long): Int? = value.toInt().takeIf { it >= 0 }
+
+    private fun parseData(bytes: ByteArray): LightUpdate? {
+        val fields = payload(bytes)?.let(ProtoWire::parse) ?: return null
         val declared = entries(fields, F_MODE_DECLARED) { e ->
             val mode = e.varint(1)?.toInt() ?: return@entries null
             mode to ((e.varint(3) ?: 0L) != 0L)
@@ -232,7 +248,7 @@ object IgpsProtocol {
             // An empty inner message means the protobuf default: off.
             mode = fields.message(F_CURRENT_MODE)?.let { ProtoWire.parse(it)?.varint(1)?.toInt() ?: LightModes.OFF },
             batteryPercent = fields.message(F_BATTERY)?.let { ProtoWire.parse(it)?.varint(13)?.toInt() },
-            remainingMinutes = fields.message(F_REMAINING_TIME)?.let { ProtoWire.parse(it)?.varint(1)?.toInt() },
+            remainingMinutes = fields.message(F_REMAINING_TIME)?.let { ProtoWire.parse(it)?.varint(1)?.let(::minutes) },
             declaredModes = declared,
             smartConfigs = smartConfigs,
             customMode = fields.message(F_CUSTOM_MODE_ARG)?.let(::parseCustomMode),

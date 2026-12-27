@@ -36,7 +36,13 @@
     <string name="retry_connection">Retry connection</string>
     <string name="auto_light_note">The light adjusts its brightness itself and may switch off in bright daylight.</string>
     <string name="section_features">Light features</string>
-    <string name="features_unknown">Connect the light to change its features</string>
+    <string name="features_not_connected">These settings are stored in the light. They appear here once it is connected.</string>
+    <string name="features_note">These settings are stored in the light.</string>
+    <string name="features_unreported">The light doesn\'t report whether these are on. Choose Off or On to set them.</string>
+    <string name="features_none">This light has no settings to change here.</string>
+    <string name="feature_on">On</string>
+    <string name="section_language">Language</string>
+    <string name="language_note">Changes this app and the ride fields. Names in the Karoo\'s own menus follow the Karoo\'s language.</string>
     <string name="feature_auto_light">Auto light</string>
     <string name="feature_auto_light_subtitle">Adjusts brightness to ambient light; can switch off in daylight</string>
     <string name="feature_auto_sleep">Auto sleep</string>
@@ -63,7 +69,8 @@
     <string name="custom_back">Back</string>
     <string name="custom_searching">Searching for light…</string>
     <string name="custom_none">The light didn\'t offer any custom modes. Its built-in modes are all on the previous page.</string>
-    <string name="custom_unknown">The light hasn\'t sent its list of modes yet.</string>
+    <string name="custom_unknown">The light didn\'t report any custom modes that can be edited here. All its built-in modes are on the previous page and work without this list.</string>
+    <string name="custom_not_connected">Custom modes appear here once the light is connected.</string>
     <string name="custom_read_again">Read again</string>
     <string name="section_data">Light data</string>
     <string name="data_note">What the light reports about itself. Useful when a mode or feature is missing.</string>

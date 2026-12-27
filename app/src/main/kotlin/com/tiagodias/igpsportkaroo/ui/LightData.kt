@@ -4,7 +4,9 @@ import com.tiagodias.igpsportkaroo.protocol.LightState
 
 /** The "Light data" text on the app page: what the light declares, then its last frame of each kind. */
 object LightData {
-    fun describe(state: LightState, frames: Map<String, String>): String = buildString {
+    fun describe(state: LightState, frames: Map<String, String>, received: String = ""): String = buildString {
+        appendLine("received: ${received.ifEmpty { "?" }}")
+        appendLine("battery: ${state.batteryPercent ?: "?"} %, time left: ${state.remainingMinutes ?: "?"} min")
         appendLine("modes: " + list(state.declaredModes.map { (mode, on) -> "$mode${if (on) "" else " (off)"}" }))
         appendLine("playing: ${state.mode ?: "?"}")
         appendLine("features: " + list(state.smartConfigs.map { (id, status) -> "$id=$status" }))
