@@ -152,6 +152,7 @@ class IgpsExtension : KarooExtension(EXTENSION_ID, BuildConfig.VERSION_NAME) {
             frameLog = frameLog,
             // Saved per light: after a restart the paused auto sleep is still switched back on, on that light only.
             sleepPause = settings.sleepPauses.load(address),
+            probes = settings.probes(address),
             onSleepPauseChanged = { pause -> settings.sleepPauses.save(address, pause) },
         )
         LightHub.session = session

@@ -24,6 +24,9 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.launch
 import timber.log.Timber
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -49,7 +52,11 @@ class GattLightLink(private val context: Context) : LightLink {
     private var gatt: BluetoothGatt? = null
     private var writeChar: BluetoothGattCharacteristic? = null
     private val pending = ArrayDeque<ByteArray>()
-    private var writeInFlight = false // or a battery read: one GATT operation at a time
+    private var writeInFlight = false // or a battery read or MTU request: one GATT operation at a time
+    private var operationAt = 0L
+    private var mtuWanted = false
+    private var mtuInFlight = false
+    private val notes = ArrayDeque<String>()
     private var batteryChar: BluetoothGattCharacteristic? = null
     private var batteryWanted = false
     private var setupWatchdog: Job? = null
@@ -63,6 +70,25 @@ class GattLightLink(private val context: Context) : LightLink {
         return true
     }
 
+    override fun log(): List<String> = synchronized(notes) { notes.toList() }
+
+    /** Keeps the last connection events for the app page's "Light data". */
+    private fun note(event: String) {
+        Timber.i("Link: %s", event)
+        val time = SimpleDateFormat("HH:mm:ss", Locale.ROOT).format(Date())
+        synchronized(notes) {
+            notes.addLast("$time $event")
+            while (notes.size > MAX_NOTES) notes.removeFirst()
+        }
+    }
+
+    override fun requestLargerPackets() {
+        synchronized(lock) {
+            mtuWanted = true
+            pumpLocked()
+        }
+    }
+
     override fun readBattery() {
         synchronized(lock) {
             batteryWanted = true
@@ -72,14 +98,24 @@ class GattLightLink(private val context: Context) : LightLink {
 
     @Suppress("DEPRECATION") // Karoo 3 is Android 12: the API 33 write overload doesn't exist there.
     private fun pumpLocked() {
-        if (writeInFlight) return
+        val now = SystemClock.elapsedRealtime()
+        // An operation whose callback never came must not block the commands for good.
+        if (writeInFlight && now - operationAt < OPERATION_TIMEOUT_MS) return
+        operationAt = now
         val g = gatt ?: return
         val c = writeChar ?: return
         val next = pending.removeFirstOrNull()
         if (next == null) {
-            // Commands go first; the battery read fills a gap between them.
-            if (batteryWanted) writeInFlight = batteryChar?.let(g::readCharacteristic) ?: false
-            batteryWanted = false
+            // Commands go first; the extras fill a gap between them.
+            writeInFlight = false
+            if (batteryWanted) {
+                batteryWanted = false
+                writeInFlight = batteryChar?.let(g::readCharacteristic) ?: false
+            } else if (mtuWanted) {
+                mtuWanted = false
+                writeInFlight = g.requestMtu(MTU)
+                mtuInFlight = writeInFlight
+            }
             return
         }
         c.writeType = BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
@@ -96,6 +132,8 @@ class GattLightLink(private val context: Context) : LightLink {
         writeChar = null
         batteryChar = null
         batteryWanted = false
+        mtuWanted = false
+        mtuInFlight = false
         pending.clear()
         writeInFlight = false
         setupWatchdog?.cancel()
@@ -118,15 +156,6 @@ class GattLightLink(private val context: Context) : LightLink {
         // When the current search for the light began (elapsedRealtime); null while connected. Guarded by [lock].
         var searchStartedAt: Long? = null
         var startConnect: () -> Unit = {}
-        val discovering = AtomicReference<BluetoothGatt?>(null)
-
-        fun discover(g: BluetoothGatt) {
-            if (discovering.getAndSet(g) === g) return
-            if (!g.discoverServices()) {
-                Timber.w("discoverServices rejected; dropping the connection")
-                g.disconnect()
-            }
-        }
 
         fun scheduleRetry() {
             if (!active.get()) return
@@ -143,19 +172,15 @@ class GattLightLink(private val context: Context) : LightLink {
                     BluetoothProfile.STATE_CONNECTED -> {
                         // HIGH only for the setup round trips; dropped to LOW_POWER once notifications are on.
                         val high = g.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_HIGH)
-                        Timber.i("GATT connected (status=%d, high priority=%b)", status, high)
-                        // Larger packets first: with the default 20 bytes, Android cuts off any longer notification.
-                        if (g.requestMtu(MTU)) {
-                            launch {
-                                delay(MTU_TIMEOUT_MS)
-                                if (synchronized(lock) { gatt === g }) discover(g)
-                            }
-                        } else {
-                            discover(g)
+                        Timber.i("GATT connected (status=%d, high priority=%b); discovering services", status, high)
+                        note("connected (status $status)")
+                        if (!g.discoverServices()) {
+                            Timber.w("discoverServices rejected; dropping the connection")
+                            g.disconnect()
                         }
                     }
                     BluetoothProfile.STATE_DISCONNECTED -> {
-                        Timber.i("GATT disconnected (status=%d)", status)
+                        note("disconnected (status $status)")
                         // A gatt the setup watchdog already dropped has scheduled its own retry.
                         val current = synchronized(lock) { (gatt === g).also { if (it) clearLocked() } }
                         g.close()
@@ -168,8 +193,14 @@ class GattLightLink(private val context: Context) : LightLink {
             }
 
             override fun onMtuChanged(g: BluetoothGatt, mtu: Int, status: Int) {
-                Timber.i("MTU %d (status=%d)", mtu, status)
-                discover(g)
+                note("packet size $mtu (status $status)")
+                synchronized(lock) {
+                    // Another app's request on the same connection reports here too.
+                    if (gatt !== g || !mtuInFlight) return
+                    mtuInFlight = false
+                    writeInFlight = false
+                    pumpLocked()
+                }
             }
 
             // Only the pre-API-33 callback, for the same reason as onCharacteristicChanged below.
@@ -177,7 +208,7 @@ class GattLightLink(private val context: Context) : LightLink {
             @Suppress("DEPRECATION")
             override fun onCharacteristicRead(g: BluetoothGatt, characteristic: BluetoothGattCharacteristic, status: Int) {
                 val percent = characteristic.value?.firstOrNull()?.toInt()?.takeIf { status == BluetoothGatt.GATT_SUCCESS && it in 0..100 }
-                Timber.i("Battery level read: %s (status=%d)", percent, status)
+                note("battery read: $percent (status $status)")
                 if (percent != null && characteristic.uuid == BATTERY_LEVEL) trySend(LinkEvent.Battery(percent))
                 synchronized(lock) {
                     if (gatt !== g) return
@@ -193,6 +224,7 @@ class GattLightLink(private val context: Context) : LightLink {
                 val notify = service?.getCharacteristic(UART_NOTIFY)
                 val cccd = notify?.getDescriptor(CCCD)
                 if (write == null || notify == null || cccd == null) {
+                    note("light service missing (status $status)")
                     Timber.w("UART service missing on %s: not an iGPSPORT VS-series light, or its services are not ready yet", address)
                     g.disconnect()
                     return
@@ -209,7 +241,7 @@ class GattLightLink(private val context: Context) : LightLink {
             override fun onDescriptorWrite(g: BluetoothGatt, descriptor: BluetoothGattDescriptor, status: Int) {
                 if (descriptor.uuid != CCCD) return
                 if (status != BluetoothGatt.GATT_SUCCESS) {
-                    Timber.w("Enabling notifications failed: %d", status)
+                    note("enabling notifications failed (status $status)")
                     g.disconnect()
                     return
                 }
@@ -226,6 +258,7 @@ class GattLightLink(private val context: Context) : LightLink {
                     searchStartedAt = null // connected: the next search starts again in BALANCED
                 }
                 attempt.set(0)
+                note("ready")
                 trySend(LinkEvent.Connected)
             }
 
@@ -257,7 +290,7 @@ class GattLightLink(private val context: Context) : LightLink {
                     setupWatchdog = null // this job; don't let clearLocked cancel it
                     clearLocked()
                 }
-                Timber.w("GATT setup stalled for %d ms; reconnecting", SETUP_TIMEOUT_MS)
+                note("connecting stalled; trying again")
                 runCatching { g.disconnect(); g.close() }
                 scheduleRetry()
             }
@@ -268,7 +301,7 @@ class GattLightLink(private val context: Context) : LightLink {
             launch {
                 delay(SCAN_RESTART_MS)
                 if (active.get() && scanCallbackRef.compareAndSet(scanCallback, null)) {
-                    Timber.i("No advert from %s in %d ms; restarting scan", address, SCAN_RESTART_MS)
+                    note("light not heard for ${SCAN_RESTART_MS / 1000} s; searching again")
                     runCatching { scanner.stopScan(scanCallback) }
                     startConnect()
                 }
@@ -290,7 +323,7 @@ class GattLightLink(private val context: Context) : LightLink {
                     // and an immediate disconnect callback can't run before `gatt` is set.
                     synchronized(lock) {
                         if (!active.get()) return
-                        Timber.i("Found %s (rssi=%d); connecting", address, result.rssi)
+                        note("light found (signal ${result.rssi}); connecting")
                         val g = device.connectGatt(context, false, callback, BluetoothDevice.TRANSPORT_LE)
                         if (g == null) {
                             Timber.w("connectGatt returned null (Bluetooth off?); retrying")
@@ -303,7 +336,7 @@ class GattLightLink(private val context: Context) : LightLink {
                 }
 
                 override fun onScanFailed(errorCode: Int) {
-                    Timber.w("Connect scan failed: %d", errorCode)
+                    note("search failed (error $errorCode)")
                     scanCallbackRef.compareAndSet(this, null)
                     scheduleRetry()
                 }
@@ -331,6 +364,7 @@ class GattLightLink(private val context: Context) : LightLink {
                 }
                 if (failure != null) {
                     Timber.w(failure, "Connect scan could not start (Bluetooth off or permission revoked?); retrying")
+                    note("search could not start: Bluetooth off or no permission")
                     scanCallbackRef.compareAndSet(scanCallback, null)
                     scheduleRetry()
                     return@start
@@ -361,8 +395,8 @@ class GattLightLink(private val context: Context) : LightLink {
 
         /** What a VS1800S and the iGPSPORT app settle on. */
         const val MTU = 247
-        /** Go on with small packets when the light never answers the request. */
-        const val MTU_TIMEOUT_MS = 2_000L
+        const val OPERATION_TIMEOUT_MS = 10_000L
+        const val MAX_NOTES = 14
 
         /** From connectGatt to the CCCD ack; a healthy setup takes 1-3 s. */
         const val SETUP_TIMEOUT_MS = 15_000L

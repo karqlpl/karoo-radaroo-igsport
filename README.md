@@ -28,7 +28,7 @@ Aktualizacja z wcześniejszej wersji SR mini Control: wystarczy zainstalować no
 1. Usuń z Karoo rozszerzenie „Light Control for iGPSPORT” i jego wpis lampki w Sensors. Wpis radaru zostaw.
 2. Zamknij aplikację iGPSPORT w telefonie.
 3. Prześlij plik APK na telefon i udostępnij go aplikacji Hammerhead Companion albo zainstaluj przez USB:
-   `adb install -r SR-mini-Control-0.3.0.apk`
+   `adb install -r SR-mini-Control-0.3.1.apk`
 4. Otwórz SR mini Control na Karoo i zezwól na „Nearby devices”.
 5. Sensors → Add sensor → wybierz lampkę, a potem dodaj pole do ekranu jazdy.
 

@@ -43,6 +43,7 @@ class LightSession(
     private val now: () -> Long = System::currentTimeMillis,
     private val frameLog: ((String) -> Unit)? = null,
     sleepPause: SleepPause = SleepPause.NONE,
+    private val probes: ProbeStore = ProbeStore.InMemory(),
     private val onSleepPauseChanged: (SleepPause) -> Unit = {},
 ) {
     private val _state = MutableStateFlow(LightState(autoSleepPaused = sleepPause == SleepPause.PAUSED))
@@ -61,6 +62,8 @@ class LightSession(
     private val assembler = FrameAssembler()
     private val lastFrames = ConcurrentHashMap<String, String>()
     private val dimTracker = AutoDimTracker()
+    /** The probes this connection survived. */
+    private val proven: MutableSet<Probe> = ConcurrentHashMap.newKeySet()
     @Volatile
     private var packets = 0
     @Volatile
@@ -142,10 +145,12 @@ class LightSession(
                     }
                     refreshAll()
                     poller?.cancel()
+                    proven.clear()
                     poller = launch {
                         launch {
                             delay(2 * READ_MORE_DELAY_MS)
                             settle()
+                            runProbes()
                         }
                         delay(READ_MORE_DELAY_MS)
                         readMore()
@@ -500,13 +505,40 @@ class LightSession(
         link.send(IgpsProtocol.readSmartConfigs())
     }
 
-    /** Battery and run time, each asked for in both ways the family knows: an SR mini answers the standard / older one. */
+    /** Battery and run time, also from the other sources that proved safe on this connection. */
     private fun readPower() {
         link.send(IgpsProtocol.readBattery())
         link.send(IgpsProtocol.readRemainingTime())
-        link.send(IgpsProtocol.readLegacyRemainingTime())
-        link.readBattery()
+        proven.filter { it != Probe.LARGER_PACKETS }.forEach(::run)
     }
+
+    /** Tries each [Probe] alone, with time to see whether the light hangs up on it; a disconnect cancels this. */
+    private suspend fun runProbes() {
+        for (probe in Probe.entries) {
+            val strikes = probes.strikes(probe)
+            if (strikes >= Probe.MAX_STRIKES) continue
+            // Only worth it while the long list, the likeliest to be cut off, is missing.
+            if (probe == Probe.LARGER_PACKETS && _state.value.declaredModes.isNotEmpty()) continue
+            probes.setStrikes(probe, strikes + 1)
+            run(probe)
+            delay(PROBE_WAIT_MS)
+            probes.setStrikes(probe, 0)
+            proven += probe
+            if (probe == Probe.LARGER_PACKETS) refreshAll()
+        }
+    }
+
+    private fun run(probe: Probe) {
+        when (probe) {
+            Probe.BATTERY -> link.readBattery()
+            Probe.OLD_RUN_TIME -> link.send(IgpsProtocol.readLegacyRemainingTime())
+            Probe.LARGER_PACKETS -> link.requestLargerPackets()
+        }
+    }
+
+    /** The connection's latest events and the probes given up on, for "Light data". */
+    fun linkLog(): List<String> =
+        link.log() + Probe.entries.filter { probes.strikes(it) >= Probe.MAX_STRIKES }.map { "not used, the light hangs up: $it" }
 
     /**
      * What the first reads leave open: the brake alert, a mode list that never arrived, and the custom slots when
@@ -521,6 +553,7 @@ class LightSession(
 
     private companion object {
         const val READ_MORE_DELAY_MS = 3_000L
+        const val PROBE_WAIT_MS = 5_000L
         val PROBED_SLOTS = 64..66
         const val OFF_SETTLE_MS = 3_000L
         const val RECONNECT_MIN_INTERVAL_MS = 10_000L

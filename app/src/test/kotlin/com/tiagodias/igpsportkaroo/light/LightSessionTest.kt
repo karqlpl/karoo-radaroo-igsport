@@ -60,6 +60,9 @@ class LightSessionTest {
         }
         /** How many more frames the link takes before it refuses them (like a link dropping mid-sequence). */
         var sendsLeft = Int.MAX_VALUE
+        val extras = mutableListOf<String>()
+        override fun readBattery() { extras += "battery" }
+        override fun requestLargerPackets() { extras += "mtu" }
         override fun send(frame: ByteArray): Boolean = synchronized(sendLock) {
             val ok = accepting && sendsLeft > 0
             if (ok) {
@@ -168,7 +171,6 @@ class LightSessionTest {
                 hex(IgpsProtocol.readCurrentMode()),
                 hex(IgpsProtocol.readBattery()),
                 hex(IgpsProtocol.readRemainingTime()),
-                hex(IgpsProtocol.readLegacyRemainingTime()),
                 hex(IgpsProtocol.readSmartConfigs()),
             ),
             link.sent,
@@ -269,9 +271,9 @@ class LightSessionTest {
         val link = FakeLink()
         connectedSession(link)
         report(link, respDeclared)
-        advanceTimeBy(3_001)
+        advanceTimeBy(20_000) // the probes are done
         link.sent.clear()
-        advanceTimeBy(60_001)
+        advanceTimeBy(45_000)
         assertEquals(listOf(hex(IgpsProtocol.readBattery()), hex(IgpsProtocol.readRemainingTime()), hex(IgpsProtocol.readLegacyRemainingTime())), link.sent)
     }
 
@@ -287,7 +289,7 @@ class LightSessionTest {
         )
         link.sent.clear()
         advanceTimeBy(60_001)
-        assertEquals(hex(IgpsProtocol.readSupportedModes()), link.sent.first())
+        assertTrue(hex(IgpsProtocol.readSupportedModes()) in link.sent)
     }
 
     @Test
@@ -304,6 +306,30 @@ class LightSessionTest {
         assertFalse(session.state.value.settled)
         advanceTimeBy(3_001)
         assertTrue(session.state.value.settled)
+    }
+
+    @Test
+    fun `a probe the light hangs up on is given up, the others still run`() = runTest {
+        val link = FakeLink()
+        connectedSession(link)
+        val old = hex(IgpsProtocol.readLegacyRemainingTime())
+        // Nothing new is asked while the connection is still being set up.
+        advanceTimeBy(5_900)
+        assertTrue(link.extras.isEmpty() && old !in link.sent)
+        repeat(2) {
+            advanceTimeBy(200)
+            assertEquals(List(it + 1) { "battery" }, link.extras)
+            link.events.tryEmit(LinkEvent.Disconnected)
+            runCurrent()
+            assertFalse(old in link.sent)
+            link.events.tryEmit(LinkEvent.Connected)
+            runCurrent()
+            advanceTimeBy(5_900)
+        }
+        advanceTimeBy(200)
+        assertTrue(old in link.sent)
+        advanceTimeBy(5_000)
+        assertEquals(listOf("battery", "battery", "mtu"), link.extras)
     }
 
     @Test

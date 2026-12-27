@@ -11,6 +11,12 @@ interface LightLink {
 
     /** Reads the standard Bluetooth battery level, answered by [LinkEvent.Battery]; nothing on a light without it. */
     fun readBattery() = Unit
+
+    /** Asks for larger packets: with the default 20 bytes, Android cuts off any longer notification. */
+    fun requestLargerPackets() = Unit
+
+    /** The latest connection events, oldest first, for diagnosis. */
+    fun log(): List<String> = emptyList()
 }
 
 sealed interface LinkEvent {

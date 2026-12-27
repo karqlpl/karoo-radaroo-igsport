@@ -7,6 +7,7 @@ import com.tiagodias.igpsportkaroo.protocol.BrakeAlert
 import com.tiagodias.igpsportkaroo.protocol.CustomModeConfig
 import com.tiagodias.igpsportkaroo.protocol.CustomModeText
 import com.tiagodias.igpsportkaroo.ui.Language
+import com.tiagodias.igpsportkaroo.light.ProbeStore
 
 class Settings(context: Context) {
     private val prefs = context.getSharedPreferences("igps_settings", Context.MODE_PRIVATE)
@@ -45,6 +46,8 @@ class Settings(context: Context) {
     fun saveRecording(recording: Boolean, at: Long) {
         prefs.edit().putBoolean("last_recording", recording).putLong("last_recording_at", at).apply()
     }
+
+    fun probes(address: String): ProbeStore = ProbeStore.Saved(prefs, address)
 
     /** Each light's auto-sleep pause (see [SleepPauseStore]). */
     val sleepPauses = SleepPauseStore(prefs)

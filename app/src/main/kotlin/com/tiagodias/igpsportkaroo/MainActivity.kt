@@ -268,7 +268,7 @@ class MainActivity : Activity() {
 
     private fun showLightData() {
         val session = LightHub.session
-        lightData.text = LightData.describe(session?.state?.value ?: LightState(), session?.lastFrames().orEmpty(), session?.received().orEmpty())
+        lightData.text = LightData.describe(session?.state?.value ?: LightState(), session?.lastFrames().orEmpty(), session?.received().orEmpty(), session?.linkLog().orEmpty())
     }
 
     private fun addRideSettings(content: LinearLayout) {
