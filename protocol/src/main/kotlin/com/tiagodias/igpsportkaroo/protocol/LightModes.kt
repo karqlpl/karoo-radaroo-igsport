@@ -79,7 +79,7 @@ object LightModes {
     fun isEffect(mode: Int): Boolean = mode in EFFECT_RANK
 
     /** The effects among [modes], in [EFFECT_RANK] order. */
-    fun effectLevels(modes: List<Int>): List<Int> = EFFECT_RANK.filter { it in modes }
+    fun effectLevels(modes: Collection<Int>): List<Int> = EFFECT_RANK.filter { it in modes }
 
     /** The steady modes among [modes], brightest first (VS1200S: HIGH, MID, CUSTOM 1 while steady). */
     fun steadyLevels(modes: List<Int>, customs: Map<Int, CustomModeConfig> = emptyMap()): List<Int> =

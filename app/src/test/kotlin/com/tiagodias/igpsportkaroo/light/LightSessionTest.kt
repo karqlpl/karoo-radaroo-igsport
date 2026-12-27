@@ -2,6 +2,7 @@ package com.tiagodias.igpsportkaroo.light
 
 import com.tiagodias.igpsportkaroo.ble.LightLink
 import com.tiagodias.igpsportkaroo.ble.LinkEvent
+import com.tiagodias.igpsportkaroo.protocol.BrakeAlert
 import com.tiagodias.igpsportkaroo.protocol.Crc8
 import com.tiagodias.igpsportkaroo.protocol.CustomChange
 import com.tiagodias.igpsportkaroo.protocol.CustomLight
@@ -266,9 +267,40 @@ class LightSessionTest {
     fun `polls battery and run time`() = runTest {
         val link = FakeLink()
         connectedSession(link)
+        report(link, respDeclared)
+        advanceTimeBy(3_001)
         link.sent.clear()
         advanceTimeBy(60_001)
         assertEquals(listOf(hex(IgpsProtocol.readBattery()), hex(IgpsProtocol.readRemainingTime())), link.sent)
+    }
+
+    @Test
+    fun `asks again for a mode list that never came, and for undeclared custom slots`() = runTest {
+        val link = FakeLink()
+        connectedSession(link)
+        link.sent.clear()
+        advanceTimeBy(3_001)
+        assertEquals(
+            listOf(IgpsProtocol.readRideConfig(), IgpsProtocol.readSupportedModes()).map(::hex) + (64..66).map { hex(IgpsProtocol.readCustomMode(it)) },
+            link.sent,
+        )
+        link.sent.clear()
+        advanceTimeBy(60_001)
+        assertEquals(hex(IgpsProtocol.readSupportedModes()), link.sent.first())
+    }
+
+    @Test
+    fun `brake alert shows at once and is read back, but only while connected`() = runTest {
+        val link = FakeLink()
+        val session = connectedSession(link)
+        link.sent.clear()
+        assertTrue(session.setBrakeAlert(BrakeAlert.STEADY))
+        assertEquals(BrakeAlert.STEADY, session.state.value.brakeAlert)
+        assertEquals(listOf(hex(IgpsProtocol.setBrakeAlert(BrakeAlert.STEADY)), hex(IgpsProtocol.readRideConfig())), link.sent)
+        link.events.tryEmit(LinkEvent.Disconnected)
+        runCurrent()
+        assertFalse(session.setBrakeAlert(BrakeAlert.FLASH))
+        assertEquals(BrakeAlert.STEADY, session.state.value.brakeAlert)
     }
 
     @Test

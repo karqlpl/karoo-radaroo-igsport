@@ -13,12 +13,20 @@ Rozszerzenie dla Hammerhead Karoo 3 do sterowania lampką z radarem iGPSPORT SR 
 
 Przyciskom Karoo można przypisać: następny tryb, solid, flash, effect, comet, waterfall, off, otwarcie aplikacji.
 
+## Aplikacja na Karoo
+
+Wszystkie tryby, alert hamowania, własne tryby (jeśli lampka je udostępnia), funkcje lampki i ustawienia jazdy.
+**Light data → Show light data** pokazuje, co lampka sama zgłasza; przydaje się, gdy brakuje trybu lub funkcji.
+
 ## Instalacja
+
+Aktualizacja z wcześniejszej wersji SR mini Control: wystarczy zainstalować nowy plik (krok 3).
+
 
 1. Usuń z Karoo rozszerzenie „Light Control for iGPSPORT” i jego wpis lampki w Sensors. Wpis radaru zostaw.
 2. Zamknij aplikację iGPSPORT w telefonie.
 3. Prześlij plik APK na telefon i udostępnij go aplikacji Hammerhead Companion albo zainstaluj przez USB:
-   `adb install -r SR-mini-Control-0.1.0.apk`
+   `adb install -r SR-mini-Control-0.2.0.apk`
 4. Otwórz SR mini Control na Karoo i zezwól na „Nearby devices”.
 5. Sensors → Add sensor → wybierz lampkę, a potem dodaj pole do ekranu jazdy.
 

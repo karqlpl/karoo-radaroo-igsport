@@ -250,12 +250,50 @@ class IgpsProtocolTest {
 
     @Test
     fun `brake alert payload`() {
-        val frame = IgpsProtocol.setBrakeAlert(enabled = true, flash = true)
+        val frame = IgpsProtocol.setBrakeAlert(BrakeAlert.FLASH)
         assertTrue(IgpsProtocol.headerValid(frame))
         assertEquals(
             // service 106, write, sub 9, field 17 { 1: brake light, 2: on, 3: { 1: 0, 2: flash, 3: 100, 4: { 1: high } } }
             "08 6A 10 01 18 09 8A 01 10 08 02 10 01 1A 0A 08 00 10 01 18 64 22 02 08 02",
             hex(frame.copyOfRange(IgpsProtocol.HEADER_LEN, frame.size)),
         )
+    }
+
+    private fun reply(sub: Int, body: ByteArray): ByteArray {
+        val payload = ProtoWire.varintField(1, 106) + ProtoWire.varintField(2, 2) + ProtoWire.varintField(3, sub.toLong()) + body
+        val header = hexBytes("01 6A 00 FF 02 FF FF 00 00 00 01 FF FF FF FF FF FF FF FF 00")
+        header[2] = sub.toByte()
+        header[7] = (payload.size shr 8).toByte()
+        header[8] = payload.size.toByte()
+        header[9] = Crc8.maxim(payload).toByte()
+        header[19] = Crc8.maxim(header, 0, 19).toByte()
+        return header + payload
+    }
+
+    private fun hexBytes(s: String) = Hex.decode(s)
+
+    @Test
+    fun `a mode list longer than 255 bytes is read whole`() {
+        val modes = (1..20) + (32..41) + (64..75)
+        val body = modes.fold(ByteArray(0)) { acc, m ->
+            acc + ProtoWire.messageField(6, ProtoWire.varintField(1, m.toLong()) + ProtoWire.varintField(2, 1) + ProtoWire.varintField(3, 1))
+        }
+        val frame = reply(1, body)
+        assertTrue(frame.size > 20 + 255)
+        val frames = FrameAssembler().let { a -> frame.toList().chunked(20).flatMap { a.push(it.toByteArray()) } }
+        assertEquals(modes, IgpsProtocol.parseFrame(frames.single())?.declaredModes?.keys?.toList())
+    }
+
+    @Test
+    fun `reads the brake alert among the ride configs`() {
+        fun entry(config: Long, status: Long, flash: Long) = ProtoWire.messageField(
+            1, ProtoWire.varintField(1, config) + ProtoWire.varintField(2, status) + ProtoWire.messageField(3, ProtoWire.varintField(2, flash)),
+        )
+        fun read(vararg entries: ByteArray) =
+            IgpsProtocol.parseFrame(reply(9, ProtoWire.messageField(16, entries.fold(ByteArray(0)) { a, b -> a + b })))?.brakeAlert
+        assertEquals(BrakeAlert.FLASH, read(entry(1, 1, 0), entry(2, 1, 1)))
+        assertEquals(BrakeAlert.STEADY, read(entry(2, 1, 0)))
+        assertEquals(BrakeAlert.OFF, read(entry(2, 0, 1)))
+        assertNull(read(entry(1, 1, 1)))
     }
 }

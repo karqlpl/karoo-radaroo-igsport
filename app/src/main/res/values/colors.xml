@@ -1,4 +1,6 @@
 <resources>
     <color name="alert_background">#FFB71C1C</color>
     <color name="alert_text">#FFFFFFFF</color>
+    <color name="page_background">#FF0E1113</color>
+    <color name="accent">#FF66BB6A</color>
 </resources>

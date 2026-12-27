@@ -21,4 +21,6 @@ data class LightUpdate(
     val outputOff: Boolean? = null,
     /** A custom slot's config, from a custom-mode reply (sub 3). */
     val customMode: CustomModeConfig? = null,
+    /** The brake alert setting, from a ride-config reply (sub 9). */
+    val brakeAlert: BrakeAlert? = null,
 )

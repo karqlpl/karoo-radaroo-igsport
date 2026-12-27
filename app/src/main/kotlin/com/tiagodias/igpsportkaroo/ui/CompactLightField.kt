@@ -8,6 +8,7 @@ import androidx.compose.ui.unit.sp
 import androidx.glance.GlanceModifier
 import androidx.glance.action.clickable
 import androidx.glance.appwidget.action.actionRunCallback
+import androidx.glance.appwidget.cornerRadius
 import androidx.glance.background
 import androidx.glance.layout.Alignment
 import androidx.glance.layout.Box
@@ -49,7 +50,7 @@ fun CompactLightField(ui: FieldUi, interactive: Boolean, size: DpSize) {
         }
         Spacer(GlanceModifier.width(GAP))
         var status = GlanceModifier.width(statusWidth).fillMaxHeight()
-            .background(if (ui.connected) IDLE else SEARCHING)
+            .background(if (ui.connected) FOOTER else SEARCHING).cornerRadius(CORNER)
         // Never clickable in preview mode (karoo-ext issue #48).
         if (interactive && ui.reconnectable) status = status.clickable(actionRunCallback<ReconnectAction>())
         Box(modifier = status, contentAlignment = Alignment.Center) {
@@ -64,7 +65,7 @@ fun CompactLightField(ui: FieldUi, interactive: Boolean, size: DpSize) {
 
 @Composable
 private fun RowScope.CompactButton(button: FieldUi.Button, enabled: Boolean, fontSp: Float, maxChars: Int) {
-    var modifier = GlanceModifier.defaultWeight().fillMaxHeight().background(buttonBackground(button))
+    var modifier = GlanceModifier.defaultWeight().fillMaxHeight().background(buttonBackground(button)).cornerRadius(CORNER)
     // No click handler in preview mode, or it would hijack the Profiles editor (karoo-ext issue #48).
     if (enabled && button.available) modifier = modifier.clickable(tapAction(button))
     Box(modifier = modifier, contentAlignment = Alignment.Center) {

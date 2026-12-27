@@ -18,7 +18,7 @@
         android:allowBackup="false"
         android:icon="@drawable/ic_light"
         android:label="@string/app_name"
-        android:theme="@android:style/Theme.DeviceDefault">
+        android:theme="@style/AppTheme">
 
         <!-- singleTask: every way in (launcher, "open controls" bonus action, the Karoo notification's SETTINGS action,
              which the Karoo builds so we can't flag it) returns to this page and closes the editor above it. -->

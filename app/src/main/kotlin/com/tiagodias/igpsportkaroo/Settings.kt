@@ -3,6 +3,7 @@ package com.tiagodias.igpsportkaroo
 import android.content.Context
 import com.tiagodias.igpsportkaroo.automation.AutomationSettings
 import com.tiagodias.igpsportkaroo.automation.RideStart
+import com.tiagodias.igpsportkaroo.protocol.BrakeAlert
 import com.tiagodias.igpsportkaroo.protocol.CustomModeConfig
 import com.tiagodias.igpsportkaroo.protocol.CustomModeText
 
@@ -20,6 +21,11 @@ class Settings(context: Context) {
     var offAtRideEnd: Boolean
         get() = prefs.getBoolean("off_at_ride_end", true)
         set(value) { prefs.edit().putBoolean("off_at_ride_end", value).apply() }
+
+    /** The brake alert last sent from here: shown until the light has reported its own. */
+    var brakeAlert: BrakeAlert?
+        get() = prefs.getString("brake_alert", null)?.let { name -> BrakeAlert.entries.firstOrNull { it.name == name } }
+        set(value) { prefs.edit().putString("brake_alert", value?.name).apply() }
 
     /** Whether a ride was recording at the last ride-state event: tells a restart mid-ride from a ride start. */
     val lastRecording: Boolean

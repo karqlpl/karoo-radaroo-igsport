@@ -60,6 +60,14 @@ class FieldUiTest {
     }
 
     @Test
+    fun `an SR mini that leaves waterfall out of its list still offers it`() {
+        val ui = FieldUi.from(srMini.copy(declaredModes = linkedMapOf(1 to true, 4 to true, 18 to true)))
+        assertEquals(listOf(1, 2, 3, 4, 5, 18, 19, 0), ui.modes.map { it.mode })
+        // A light with auto light (a VS) shows only what it declares.
+        assertEquals(listOf(1, 2, 64, 4, 5, 0), FieldUi.from(high).modes.map { it.mode })
+    }
+
+    @Test
     fun `unranked declared modes are kept, disabled custom slots are not`() {
         val state = srMini.copy(declaredModes = srMini.declaredModes + mapOf(0 to true, 14 to true, 64 to false, 65 to true))
         assertEquals(listOf(1, 2, 3, 65, 4, 5, 18, 19, 14, 0), FieldUi.from(state).modes.map { it.mode })

@@ -17,13 +17,12 @@
     <string name="action_waterfall">Light: waterfall</string>
     <string name="field_modes_name">All light modes</string>
     <string name="field_modes_description">A button for every mode of your light. Best in a tall, full-width slot.</string>
-    <string name="section_modes">All modes</string>
+    <string name="section_modes">Light modes</string>
     <string name="section_brake">Brake alert</string>
-    <string name="brake_note">The light reacts when it senses braking. The Karoo can\'t read the current setting from the light.</string>
+    <string name="brake_note">Brighter light when the light senses braking. Green is the setting in use.</string>
     <string name="brake_off">Off</string>
     <string name="brake_steady">Steady</string>
     <string name="brake_flash">Flash</string>
-    <string name="brake_sent">Sent: %1$s</string>
     <string name="brake_not_sent">Not sent: the light is not connected</string>
     <string name="feature_radar">Radar</string>
     <string name="feature_radar_subtitle">Off means no vehicle warnings on the Karoo either</string>
@@ -33,7 +32,6 @@
     <string name="action_open_controls">Light: open controls</string>
     <string name="action_light_off">Light: off</string>
     <string name="perm_needed">SR mini Control needs Bluetooth permission. Open the app to allow it.</string>
-    <string name="perm_granted">Bluetooth permission granted. Pair your light in Sensors → Add sensor.</string>
     <string name="open_settings">Open</string>
     <string name="retry_connection">Retry connection</string>
     <string name="auto_light_note">The light adjusts its brightness itself and may switch off in bright daylight.</string>
@@ -64,7 +62,12 @@
     <string name="custom_title">Custom light modes</string>
     <string name="custom_back">Back</string>
     <string name="custom_searching">Searching for light…</string>
-    <string name="custom_none">Your light has no custom modes</string>
+    <string name="custom_none">The light didn\'t offer any custom modes. Its built-in modes are all on the previous page.</string>
+    <string name="custom_unknown">The light hasn\'t sent its list of modes yet.</string>
+    <string name="custom_read_again">Read again</string>
+    <string name="section_data">Light data</string>
+    <string name="data_note">What the light reports about itself. Useful when a mode or feature is missing.</string>
+    <string name="data_show">Show light data</string>
     <string name="custom_reading">Reading the light…</string>
     <string name="custom_note">Changes are stored in the light as soon as you release a slider or pick a pattern.</string>
     <string name="custom_preview">Show on light</string>

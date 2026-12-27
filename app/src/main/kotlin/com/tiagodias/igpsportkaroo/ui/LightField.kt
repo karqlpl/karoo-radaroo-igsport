@@ -7,6 +7,7 @@ import androidx.compose.ui.unit.sp
 import androidx.glance.GlanceModifier
 import androidx.glance.action.clickable
 import androidx.glance.appwidget.action.actionRunCallback
+import androidx.glance.appwidget.cornerRadius
 import androidx.glance.background
 import androidx.glance.layout.Alignment
 import androidx.glance.layout.Box
@@ -59,7 +60,7 @@ fun LightField(ui: FieldUi, interactive: Boolean, style: FieldStyle = FieldStyle
         }
         Spacer(GlanceModifier.height(gap))
         var footer = GlanceModifier.fillMaxWidth().height(style.footerHeightDp.dp)
-            .background(if (ui.connected) IDLE else SEARCHING)
+            .background(if (ui.connected) FOOTER else SEARCHING).cornerRadius(CORNER)
         // Never clickable in preview mode, same as the buttons (karoo-ext issue #48).
         if (interactive && ui.reconnectable) footer = footer.clickable(actionRunCallback<ReconnectAction>())
         Box(modifier = footer, contentAlignment = Alignment.Center) {
@@ -70,7 +71,7 @@ fun LightField(ui: FieldUi, interactive: Boolean, style: FieldStyle = FieldStyle
 
 @Composable
 private fun RowScope.FieldButton(button: FieldUi.Button, enabled: Boolean, style: FieldStyle) {
-    var modifier = GlanceModifier.defaultWeight().fillMaxHeight().background(buttonBackground(button))
+    var modifier = GlanceModifier.defaultWeight().fillMaxHeight().background(buttonBackground(button)).cornerRadius(CORNER)
     // No click handler in preview mode, or it would hijack the Profiles editor (karoo-ext issue #48).
     if (enabled && button.available) modifier = modifier.clickable(tapAction(button))
     val color = if (button.available) WHITE else DIM

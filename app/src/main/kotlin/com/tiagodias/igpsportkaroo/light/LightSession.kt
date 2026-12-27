@@ -3,6 +3,7 @@ package com.tiagodias.igpsportkaroo.light
 import com.tiagodias.igpsportkaroo.ble.LightLink
 import com.tiagodias.igpsportkaroo.ble.LinkEvent
 import com.tiagodias.igpsportkaroo.protocol.AutoDimTracker
+import com.tiagodias.igpsportkaroo.protocol.BrakeAlert
 import com.tiagodias.igpsportkaroo.protocol.CustomChange
 import com.tiagodias.igpsportkaroo.protocol.CustomMode
 import com.tiagodias.igpsportkaroo.protocol.CustomModeConfig
@@ -23,6 +24,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import timber.log.Timber
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Turns link events into [LightState] and light commands into frames, for one paired light. [frameLog], when
@@ -57,6 +59,7 @@ class LightSession(
     private var savedSleepPause = sleepPause
 
     private val assembler = FrameAssembler()
+    private val lastFrames = ConcurrentHashMap<String, String>()
     private val dimTracker = AutoDimTracker()
     private var job: Job? = null
     private val commandLock = Any()
@@ -136,8 +139,11 @@ class LightSession(
                     refreshAll()
                     poller?.cancel()
                     poller = launch {
+                        delay(READ_MORE_DELAY_MS)
+                        readMore()
                         while (true) {
                             delay(pollIntervalMs)
+                            if (_state.value.declaredModes.isEmpty()) link.send(IgpsProtocol.readSupportedModes())
                             link.send(IgpsProtocol.readBattery())
                             link.send(IgpsProtocol.readRemainingTime())
                         }
@@ -153,6 +159,7 @@ class LightSession(
                 }
                 is LinkEvent.Fragment -> assembler.push(event.bytes).forEach { frame ->
                     val update = IgpsProtocol.parseFrame(frame)
+                    if (frame.size > 2) lastFrames["%02X/%02X/%02X".format(frame[0], frame[1], frame[2])] = Hex.encode(frame)
                     frameLog?.invoke("rx ${Hex.encode(frame)} -> $update")
                     update?.let { u -> command { onReport(u) } }
                     // Each declared custom slot's config decides whether it is SOLID or FLASH and how it's labelled.
@@ -180,7 +187,9 @@ class LightSession(
             pauseSleep()
             return true
         }
-        if (_state.value.declaredModes[mode] == false) {
+        val declared = _state.value.declaredModes[mode]
+        // An effect the light doesn't list may just be switched off in its list, so it is enabled too.
+        if (declared == false || (declared == null && LightModes.isEffect(mode))) {
             if (!link.send(IgpsProtocol.setModeEnabled(mode, true))) return false
             link.send(IgpsProtocol.readSupportedModes())
         }
@@ -359,8 +368,23 @@ class LightSession(
     /** EFFECT: the same as [selectSolid] for the animated effects (comet, waterfall, ...). */
     fun selectEffect(): Boolean = selectManual({ s -> s.mode?.let(LightModes::isEffect) == true }, { it.effectLevels }) { it.effectLevel }
 
-    /** Writes the brake alert setting. The light can't be asked for it, so the state doesn't show it. */
-    fun setBrakeAlert(enabled: Boolean, flash: Boolean): Boolean = command { link.send(IgpsProtocol.setBrakeAlert(enabled, flash)) }
+    /** Writes the brake alert setting; the state shows it at once and a read-back corrects it if the light says otherwise. */
+    fun setBrakeAlert(alert: BrakeAlert): Boolean = command {
+        if (!_state.value.connected || !link.send(IgpsProtocol.setBrakeAlert(alert))) return false
+        _state.value = _state.value.copy(brakeAlert = alert)
+        link.send(IgpsProtocol.readRideConfig())
+        return true
+    }
+
+    /** Asks the light for everything again, custom slots included. */
+    fun refresh() {
+        if (!_state.value.connected) return
+        refreshAll()
+        readMore()
+    }
+
+    /** The last frame of each kind the light sent (type and sub-service to hex), for the app page's "Light data". */
+    fun lastFrames(): Map<String, String> = lastFrames.toSortedMap()
 
     /** AUTO: switches auto light on, and the light itself on (current steady level) if we switched it off. */
     fun selectAuto(): Boolean = command {
@@ -453,7 +477,20 @@ class LightSession(
         link.send(IgpsProtocol.readSmartConfigs())
     }
 
+    /**
+     * What the first reads leave open: the brake alert, a mode list that never arrived, and the custom slots when
+     * the light declares none (it may still answer for them).
+     */
+    private fun readMore() {
+        val s = _state.value
+        link.send(IgpsProtocol.readRideConfig())
+        if (s.declaredModes.isEmpty()) link.send(IgpsProtocol.readSupportedModes())
+        if (s.declaredModes.keys.none { it in CustomMode.SLOTS }) PROBED_SLOTS.forEach { link.send(IgpsProtocol.readCustomMode(it)) }
+    }
+
     private companion object {
+        const val READ_MORE_DELAY_MS = 3_000L
+        val PROBED_SLOTS = 64..66
         const val OFF_SETTLE_MS = 3_000L
         const val RECONNECT_MIN_INTERVAL_MS = 10_000L
     }

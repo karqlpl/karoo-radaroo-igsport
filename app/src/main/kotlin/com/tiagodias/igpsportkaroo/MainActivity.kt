@@ -3,7 +3,6 @@ package com.tiagodias.igpsportkaroo
 import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Intent
-import android.graphics.Color
 import android.graphics.Typeface
 import android.net.Uri
 import android.os.Bundle
@@ -18,18 +17,16 @@ import android.widget.ScrollView
 import android.widget.Spinner
 import android.widget.Switch
 import android.widget.TextView
-import androidx.compose.ui.graphics.toArgb
 import com.tiagodias.igpsportkaroo.automation.RideStart
 import com.tiagodias.igpsportkaroo.light.LightHub
+import com.tiagodias.igpsportkaroo.protocol.BrakeAlert
 import com.tiagodias.igpsportkaroo.protocol.CustomModeConfig
 import com.tiagodias.igpsportkaroo.protocol.LightModes
 import com.tiagodias.igpsportkaroo.protocol.LightState
 import com.tiagodias.igpsportkaroo.protocol.SmartConfig
-import com.tiagodias.igpsportkaroo.ui.ACTIVE
 import com.tiagodias.igpsportkaroo.ui.FieldUi
-import com.tiagodias.igpsportkaroo.ui.IDLE
+import com.tiagodias.igpsportkaroo.ui.LightData
 import com.tiagodias.igpsportkaroo.ui.SmartFeatures
-import com.tiagodias.igpsportkaroo.ui.buttonBackground
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
@@ -52,7 +49,9 @@ class MainActivity : Activity() {
     private lateinit var headline: TextView
     private lateinit var footer: TextView
     private lateinit var autoNote: TextView
-    private val controls = linkedMapOf<FieldUi.Kind, Button>()
+    private val brakeButtons = linkedMapOf<BrakeAlert, Button>()
+    private lateinit var brakeError: TextView
+    private lateinit var lightData: TextView
     private lateinit var modeGrid: LinearLayout
     private var renderedModes: List<FieldUi.ModeButton>? = null
     private var modeButtons = listOf<Button>()
@@ -72,40 +71,29 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         settings = Settings(this)
         val content = pageColumn()
-        permissionStatus = text(size = 14f).also(content::addView)
         headline = text(size = 26f, bold = true).also(content::addView)
         footer = text(size = 16f).also(content::addView)
-        autoNote = text(size = 13f).apply { alpha = 0.7f }.also(content::addView)
-        addControls(content)
-        retry = Button(this).apply {
+        permissionStatus = text(size = 14f).also(content::addView)
+        autoNote = pageNote().also(content::addView)
+        retry = pageButton().apply {
             setText(R.string.retry_connection)
             setOnClickListener { LightHub.session?.reconnectNow() }
-        }.also(content::addView)
+        }
+        content.addView(retry, wideButton())
 
-        content.addView(section(R.string.section_modes))
-        modeGrid = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }.also(content::addView)
-
-        content.addView(section(R.string.section_features))
-        features = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }.also(content::addView)
-
-        content.addView(section(R.string.section_brake))
-        addBrakeAlert(content)
-
+        modeGrid = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }.also(card(content, R.string.section_modes)::addView)
+        addBrakeAlert(card(content, R.string.section_brake))
         content.addView(
-            Button(this).apply {
+            pageButton().apply {
                 setText(R.string.customise_modes)
-                textSize = 18f
-                isAllCaps = false
                 setOnClickListener { startActivity(Intent(this@MainActivity, CustomModesActivity::class.java)) }
             },
-            LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(16) },
+            wideButton(),
         )
-
-        content.addView(section(R.string.section_ride))
-        addRideSettings(content)
-
-        content.addView(section(R.string.section_about))
-        addAboutSection(content)
+        features = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }.also(card(content, R.string.section_features)::addView)
+        addRideSettings(card(content, R.string.section_ride))
+        addLightData(card(content, R.string.section_data))
+        addAboutSection(card(content, R.string.section_about))
 
         setContentView(ScrollView(this).apply { addView(content) })
 
@@ -169,51 +157,19 @@ class MainActivity : Activity() {
     }
 
     private fun updatePermissionStatus() {
-        permissionStatus.setText(if (Permissions.missing(this).isEmpty()) R.string.perm_granted else R.string.perm_needed)
+        permissionStatus.setText(R.string.perm_needed)
+        permissionStatus.visibility = if (Permissions.missing(this).isEmpty()) View.GONE else View.VISIBLE
     }
 
-    /** SOLID / FLASH / EFFECT / AUTO / OFF, two per row (the ones the light lacks are hidden), doing what the ride field's buttons do. */
-    private fun addControls(content: LinearLayout) {
-        FieldUi.Kind.entries.chunked(2).forEach { pair ->
-            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-            pair.forEach { kind ->
-                val button = Button(this).apply {
-                    textSize = 20f
-                    isAllCaps = false
-                    setTextColor(Color.WHITE)
-                    minHeight = dp(72)
-                    setOnClickListener { tap(kind) }
-                }
-                row.addView(button, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { setMargins(dp(4), dp(4), dp(4), dp(4)) })
-                controls[kind] = button
-            }
-            content.addView(row)
-        }
-    }
-
-    private fun tap(kind: FieldUi.Kind) {
-        val session = LightHub.session
-        val sent = when (kind) {
-            FieldUi.Kind.SOLID -> session?.selectSolid()
-            FieldUi.Kind.FLASH -> session?.selectFlash()
-            FieldUi.Kind.EFFECT -> session?.selectEffect()
-            FieldUi.Kind.AUTO -> session?.selectAuto()
-            FieldUi.Kind.OFF -> session?.selectMode(LightModes.OFF)
-        } ?: false
-        Timber.i("App page tap: %s (sent=%b)", kind, sent)
-    }
+    private fun wideButton() = LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(12) }
 
     /** Every mode on its own button, three per row; rebuilt only when the light's list of modes changes. */
     private fun renderModes(ui: FieldUi) {
-        val previous = renderedModes
-        if (previous?.map { it.mode to it.label } != ui.modes.map { it.mode to it.label }) {
+        if (renderedModes?.map { it.mode to it.label } != ui.modes.map { it.mode to it.label }) {
             modeGrid.removeAllViews()
             modeButtons = ui.modes.map { mode ->
-                Button(this).apply {
+                pageButton().apply {
                     text = mode.label
-                    textSize = 16f
-                    isAllCaps = false
-                    setTextColor(Color.WHITE)
                     minHeight = dp(60)
                     setOnClickListener {
                         val sent = LightHub.session?.selectManualMode(mode.mode) ?: false
@@ -221,49 +177,71 @@ class MainActivity : Activity() {
                     }
                 }
             }
-            modeButtons.chunked(MODES_PER_ROW).forEach { buttons ->
-                val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-                repeat(MODES_PER_ROW) { i ->
-                    row.addView(
-                        buttons.getOrNull(i) ?: View(this),
-                        LinearLayout.LayoutParams(0, if (i < buttons.size) MATCH_PARENT else 0, 1f).apply { setMargins(dp(3), dp(3), dp(3), dp(3)) },
-                    )
-                }
-                modeGrid.addView(row)
-            }
+            addGrid(modeGrid, modeButtons, MODES_PER_ROW)
         }
         renderedModes = ui.modes
         ui.modes.zip(modeButtons).forEach { (mode, view) ->
-            view.isEnabled = ui.connected
-            view.alpha = if (ui.connected) 1f else DISABLED_ALPHA
-            view.setBackgroundColor((if (mode.active) ACTIVE else IDLE).toArgb())
+            view.setUsable(ui.connected)
+            view.setActive(mode.active)
         }
     }
 
-    /** Three plain buttons, not a switch: the light can't be asked which one it is on. */
+    /** Off / Steady / Flash; the setting in use is green. */
     private fun addBrakeAlert(content: LinearLayout) {
-        content.addView(text(size = 13f).apply { setText(R.string.brake_note); alpha = 0.7f })
-        val status = text(size = 13f)
-        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        listOf(
-            Triple(R.string.brake_off, false, false),
-            Triple(R.string.brake_steady, true, false),
-            Triple(R.string.brake_flash, true, true),
-        ).forEach { (label, enabled, flash) ->
-            row.addView(
-                Button(this).apply {
+        content.addView(pageNote(R.string.brake_note))
+        listOf(BrakeAlert.OFF to R.string.brake_off, BrakeAlert.STEADY to R.string.brake_steady, BrakeAlert.FLASH to R.string.brake_flash)
+            .forEach { (alert, label) ->
+                brakeButtons[alert] = pageButton().apply {
                     setText(label)
-                    isAllCaps = false
                     setOnClickListener {
-                        val sent = LightHub.session?.takeIf { it.state.value.connected }?.setBrakeAlert(enabled, flash) ?: false
-                        status.text = if (sent) getString(R.string.brake_sent, getString(label)) else getString(R.string.brake_not_sent)
+                        val sent = LightHub.session?.setBrakeAlert(alert) ?: false
+                        if (sent) settings.brakeAlert = alert
+                        brakeError.visibility = if (sent) View.GONE else View.VISIBLE
+                        refreshNow()
                     }
-                },
-                LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f),
-            )
+                }
+            }
+        addGrid(content, brakeButtons.values.toList(), brakeButtons.size)
+        brakeError = pageNote(R.string.brake_not_sent).apply { visibility = View.GONE }.also(content::addView)
+    }
+
+    private fun renderBrakeAlert(state: LightState) {
+        val current = state.brakeAlert ?: settings.brakeAlert
+        brakeButtons.forEach { (alert, view) ->
+            view.setUsable(state.connected)
+            view.setActive(alert == current)
         }
-        content.addView(row)
-        content.addView(status)
+    }
+
+    private fun refreshNow() {
+        renderedState = null
+        render(LightHub.session?.state?.value ?: LightState())
+    }
+
+    /** What the light itself reports, as it sent it: enough to work out a missing mode or feature from a photo. */
+    private fun addLightData(content: LinearLayout) {
+        content.addView(pageNote(R.string.data_note))
+        lightData = text(size = 11f).apply {
+            typeface = Typeface.MONOSPACE
+            visibility = View.GONE
+            setTextIsSelectable(true)
+        }
+        content.addView(
+            pageButton().apply {
+                setText(R.string.data_show)
+                setOnClickListener {
+                    LightHub.session?.refresh()
+                    lightData.text = LightData.describe(LightHub.session?.state?.value ?: LightState(), LightHub.session?.lastFrames().orEmpty())
+                    lightData.visibility = View.VISIBLE
+                    // Once more when the answers to the reads above are in.
+                    lightData.postDelayed({
+                        lightData.text = LightData.describe(LightHub.session?.state?.value ?: LightState(), LightHub.session?.lastFrames().orEmpty())
+                    }, DATA_WAIT_MS)
+                }
+            },
+            wideButton(),
+        )
+        content.addView(lightData)
     }
 
     private fun addRideSettings(content: LinearLayout) {
@@ -343,15 +321,8 @@ class MainActivity : Activity() {
         val showAutoNote = ui.connected && state.autoLightOn
         autoNote.text = if (showAutoNote) getString(R.string.auto_light_note) else ""
         autoNote.visibility = if (showAutoNote) View.VISIBLE else View.GONE
-        controls.forEach { (kind, view) -> view.visibility = if (ui.buttons.any { it.kind == kind }) View.VISIBLE else View.GONE }
         renderModes(ui)
-        ui.buttons.forEach { b ->
-            val view = controls.getValue(b.kind)
-            view.text = if (b.detail.isEmpty()) b.label else "${b.label}\n${b.detail}"
-            view.isEnabled = b.available && ui.connected
-            view.alpha = if (view.isEnabled) 1f else DISABLED_ALPHA
-            view.setBackgroundColor(buttonBackground(b).toArgb())
-        }
+        renderBrakeAlert(state)
         retry.visibility = if (ui.reconnectable) View.VISIBLE else View.GONE
         renderFeatures(state)
         renderRideStartLabels(state)
@@ -366,12 +337,8 @@ class MainActivity : Activity() {
             featureHints.clear()
             if (visible.isEmpty()) features.addView(text(size = 14f).apply { setText(R.string.features_unknown) })
             visible.forEach { feature ->
-                featureSwitches[feature.id] = Switch(this).apply {
-                    setText(feature.label)
-                    textSize = 18f
-                    setPadding(0, dp(8), 0, 0)
-                }.also(features::addView)
-                feature.subtitle?.let { features.addView(text(size = 13f).apply { setText(it); alpha = 0.7f }) }
+                featureSwitches[feature.id] = pageSwitch(feature.label).also(features::addView)
+                feature.subtitle?.let { features.addView(pageNote(it)) }
                 if (feature.id == SmartConfig.AUTO_SLEEP) {
                     featureHints[feature.id] = text(size = 13f).apply {
                         setText(R.string.feature_auto_sleep_paused)
@@ -388,7 +355,7 @@ class MainActivity : Activity() {
             // Detached while refreshing, so showing the light's state never writes it back.
             switch.setOnCheckedChangeListener(null)
             switch.isChecked = state.smartConfigs[id] == SmartConfig.ON
-            switch.isEnabled = state.connected
+            switch.setUsable(state.connected)
             switch.setOnCheckedChangeListener { _, checked ->
                 val sent = LightHub.session?.setSmartConfig(id, checked) ?: false
                 Timber.i("App page: smart config %d -> %b (sent=%b)", id, checked, sent)
@@ -398,15 +365,10 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun settingSwitch(label: Int, checked: Boolean, onChange: (Boolean) -> Unit) = Switch(this).apply {
-        setText(label)
-        textSize = 16f
-        setPadding(0, dp(12), 0, 0)
+    private fun settingSwitch(label: Int, checked: Boolean, onChange: (Boolean) -> Unit) = pageSwitch(label).apply {
         isChecked = checked
         setOnCheckedChangeListener { _, on -> onChange(on) }
     }
-
-    private fun section(title: Int) = pageSection(title)
 
     private fun text(size: Float, bold: Boolean = false) = pageText(size, bold)
 
@@ -419,7 +381,7 @@ class MainActivity : Activity() {
         private const val REQUEST_PERMISSIONS = 1
         private const val MODES_PER_ROW = 3
         private const val REFRESH_MS = 500L
-        private const val DISABLED_ALPHA = 0.4f
+        private const val DATA_WAIT_MS = 2_500L
         private const val GITHUB_URL = "https://github.com/tiagodias00"
     }
 }

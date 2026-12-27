@@ -1,0 +1,17 @@
+package com.tiagodias.igpsportkaroo.ui
+
+import com.tiagodias.igpsportkaroo.protocol.LightState
+
+/** The "Light data" text on the app page: what the light declares, then its last frame of each kind. */
+object LightData {
+    fun describe(state: LightState, frames: Map<String, String>): String = buildString {
+        appendLine("modes: " + list(state.declaredModes.map { (mode, on) -> "$mode${if (on) "" else " (off)"}" }))
+        appendLine("playing: ${state.mode ?: "?"}")
+        appendLine("features: " + list(state.smartConfigs.map { (id, status) -> "$id=$status" }))
+        appendLine("custom: " + list(state.customModes.keys.map { it.toString() }))
+        appendLine("brake: ${state.brakeAlert ?: "?"}")
+        frames.forEach { (kind, hex) -> append("\n$kind\n$hex\n") }
+    }.trimEnd()
+
+    private fun list(items: List<String>) = items.joinToString(", ").ifEmpty { "none reported" }
+}

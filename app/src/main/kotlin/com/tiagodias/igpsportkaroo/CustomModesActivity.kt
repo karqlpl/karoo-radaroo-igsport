@@ -1,6 +1,7 @@
 package com.tiagodias.igpsportkaroo
 
 import android.app.Activity
+import android.content.res.ColorStateList
 import android.os.Bundle
 import android.view.View
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
@@ -59,17 +60,16 @@ class CustomModesActivity : Activity() {
         settings = Settings(this)
         val content = pageColumn()
         content.addView(
-            Button(this).apply {
+            pageButton().apply {
                 setText(R.string.custom_back)
-                textSize = 16f
-                isAllCaps = false
+                setPadding(dp(20), 0, dp(20), 0)
                 setOnClickListener { finish() }
             },
             LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT),
         )
-        content.addView(pageText(size = 26f, bold = true).apply { setText(R.string.custom_title) })
+        content.addView(pageText(size = 26f, bold = true).apply { setText(R.string.custom_title); setPadding(0, dp(12), 0, 0) })
         status = pageText(size = 16f).apply { setText(R.string.custom_searching) }.also(content::addView)
-        custom = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }.also(content::addView)
+        custom = card(content)
         setContentView(ScrollView(this).apply { addView(content) })
         customSlot = savedInstanceState?.getInt(KEY_SLOT, -1)?.takeIf { it >= 0 }
     }
@@ -136,7 +136,8 @@ class CustomModesActivity : Activity() {
             bar.isEnabled = state.connected
         }
         if (editor.slot != null && !editor.reading) {
-            preview.isEnabled = editor.canPreview
+            preview.setUsable(editor.canPreview)
+            preview.setActive(state.connected && !state.poweredOff && state.mode == editor.slot)
             restore.visibility = if (editor.canRestore) View.VISIBLE else View.GONE
         }
     }
@@ -150,7 +151,8 @@ class CustomModesActivity : Activity() {
         custom.removeAllViews()
         val slot = editor.slot
         if (slot == null) {
-            if (!unknown) custom.addView(pageText(size = 14f).apply { setText(R.string.custom_none) })
+            custom.addView(pageText(size = 15f).apply { setText(if (unknown) R.string.custom_unknown else R.string.custom_none) })
+            addReadAgain()
             return
         }
         if (editor.slots.size > 1) {
@@ -178,6 +180,7 @@ class CustomModesActivity : Activity() {
         }
         if (editor.reading) {
             custom.addView(pageText(size = 14f).apply { setText(R.string.custom_reading) })
+            addReadAgain()
             return
         }
         if (editor.patterns.size > 1) {
@@ -186,6 +189,7 @@ class CustomModesActivity : Activity() {
                 patternButtons[p.subtype] = RadioButton(this).apply {
                     text = p.label
                     textSize = 18f
+                    buttonTintList = ColorStateList.valueOf(getColor(R.color.accent))
                     setOnClickListener { send { cfg -> CustomChange.Pattern(p.subtype).takeIf { cfg.selected != p.subtype } } }
                 }.also(group::addView)
             }
@@ -230,18 +234,16 @@ class CustomModesActivity : Activity() {
         })
         // Stacked full-width: side by side, "Restore original" wraps on the Karoo's narrow screen and the two differ in height.
         val row = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        preview = Button(this).apply {
+        preview = pageButton().apply {
             setText(R.string.custom_preview)
-            isAllCaps = false
             setOnClickListener {
                 val sent = LightHub.session?.selectManualMode(slot) ?: false
                 Timber.i("Custom modes page: show custom %d (sent=%b)", slot, sent)
             }
         }
         row.addView(preview, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, WRAP_CONTENT))
-        restore = Button(this).apply {
+        restore = pageButton().apply {
             setText(R.string.custom_restore)
-            isAllCaps = false
             setOnClickListener {
                 val original = settings.customOriginal(slot) ?: return@setOnClickListener
                 val sent = LightHub.session?.restoreCustomMode(original) ?: false
@@ -249,8 +251,19 @@ class CustomModesActivity : Activity() {
                 if (!sent) redraw()
             }
         }
-        row.addView(restore, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, WRAP_CONTENT))
+        row.addView(restore, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(8) })
         custom.addView(row, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(8) })
+    }
+
+    /** Nothing to edit yet: ask the light again. */
+    private fun addReadAgain() {
+        custom.addView(
+            pageButton().apply {
+                setText(R.string.custom_read_again)
+                setOnClickListener { LightHub.session?.let { if (it.state.value.connected) it.refresh() else it.reconnectNow() } }
+            },
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(12) },
+        )
     }
 
     /** Sends the change [build] makes from the current slot's config (none = nothing to do); snaps back if not sent. */

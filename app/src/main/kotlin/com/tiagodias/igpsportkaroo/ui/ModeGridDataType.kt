@@ -8,6 +8,7 @@ import androidx.compose.ui.unit.sp
 import androidx.glance.GlanceModifier
 import androidx.glance.action.clickable
 import androidx.glance.appwidget.action.actionRunCallback
+import androidx.glance.appwidget.cornerRadius
 import androidx.glance.background
 import androidx.glance.layout.Alignment
 import androidx.glance.layout.Box
@@ -66,7 +67,7 @@ data class GridLayout(val columns: Int, val twoLines: Boolean, val textSp: Float
 }
 
 @Composable
-private fun ModeGrid(ui: FieldUi, interactive: Boolean, size: DpSize) {
+internal fun ModeGrid(ui: FieldUi, interactive: Boolean, size: DpSize) {
     val layout = GridLayout.of(ui.modes.size, size.width.value, size.height.value)
     val gap = GridLayout.GAP_DP.dp
     Column(modifier = GlanceModifier.fillMaxSize().background(Color.Black).padding(gap)) {
@@ -76,7 +77,7 @@ private fun ModeGrid(ui: FieldUi, interactive: Boolean, size: DpSize) {
                     if (index > 0) Spacer(GlanceModifier.width(gap))
                     val button = row.getOrNull(index)
                     var cell = GlanceModifier.defaultWeight().fillMaxHeight()
-                    if (button != null) cell = cell.background(if (button.active) ACTIVE else IDLE)
+                    if (button != null) cell = cell.background(if (button.active) ACTIVE else IDLE).cornerRadius(CORNER)
                     // No click handler in preview mode, or it would hijack the Profiles editor (karoo-ext issue #48).
                     if (button != null && interactive && ui.connected) cell = cell.clickable(modeAction(button.mode))
                     Box(modifier = cell, contentAlignment = Alignment.Center) {
@@ -98,7 +99,7 @@ private fun ModeGrid(ui: FieldUi, interactive: Boolean, size: DpSize) {
             Spacer(GlanceModifier.height(gap))
         }
         var footer = GlanceModifier.fillMaxWidth().height(GridLayout.FOOTER_DP.dp)
-            .background(if (ui.connected) IDLE else SEARCHING)
+            .background(if (ui.connected) FOOTER else SEARCHING).cornerRadius(CORNER)
         if (interactive && ui.reconnectable) footer = footer.clickable(actionRunCallback<ReconnectAction>())
         Box(modifier = footer, contentAlignment = Alignment.Center) {
             Text(ui.footer, style = TextStyle(color = WHITE, fontSize = 13.sp, textAlign = TextAlign.Center), maxLines = 1)

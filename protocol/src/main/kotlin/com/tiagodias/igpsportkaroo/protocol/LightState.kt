@@ -20,6 +20,8 @@ data class LightState(
     val lastFlashMode: Int? = null,
     /** The last animated effect reported, so EFFECT goes back to it. */
     val lastEffectMode: Int? = null,
+    /** Last read from the light, or what we last wrote. */
+    val brakeAlert: BrakeAlert? = null,
     /** Custom slot configs read from the light (sub 3), by mode. */
     val customModes: Map<Int, CustomModeConfig> = emptyMap(),
     /**
@@ -62,11 +64,11 @@ data class LightState(
     val flashLevel: Int? get() = lastFlashMode?.takeIf { isFlashing(it) } ?: flashLevels.firstOrNull()
 
     /**
-     * The effects EFFECT cycles: every one the light declares, enabled or not (selecting one enables it), else
-     * the ones confirmed on an SR mini.
+     * The effects EFFECT cycles: every one the light declares, enabled or not (selecting one enables it), and on
+     * a light without auto light (an SR mini) always the confirmed ones: its own list can lack them.
      */
     val effectLevels: List<Int>
-        get() = LightModes.effectLevels(declaredModes.keys.toList()).ifEmpty { LightModes.DEFAULT_EFFECTS }
+        get() = LightModes.effectLevels(declaredModes.keys + if (hasAutoLight) emptyList() else LightModes.DEFAULT_EFFECTS)
 
     /** The effect EFFECT goes to: the last one used, else the first. */
     val effectLevel: Int? get() = lastEffectMode ?: effectLevels.firstOrNull()
@@ -76,15 +78,17 @@ data class LightState(
 
     /**
      * Every mode worth a button of its own: steady, flash, effects, then anything else the light declares.
-     * Disabled ones are included (selecting one enables it), except custom slots: those only once enabled.
+     * Disabled ones are included (selecting one enables it), except custom slots: those only once enabled. An SR
+     * mini's confirmed modes are always there, declared or not.
      */
     val allModes: List<Int>
         get() {
             val declared = declaredModes.filter { (mode, on) -> mode != LightModes.OFF && (on || mode !in CustomMode.SLOTS) }.keys.toList()
-            if (declared.isEmpty()) return LightModes.SR_MINI
-            val effects = if (hasAutoLight) LightModes.effectLevels(declared) else effectLevels
-            val ranked = LightModes.steadyLevels(declared, customModes) + LightModes.flashLevels(declared, customModes) + effects
-            return ranked + (declared - ranked.toSet())
+            // A slot the light doesn't declare but did send a config for.
+            val extraSlots = customModes.keys - declaredModes.keys
+            val modes = (declared + extraSlots + if (hasAutoLight) emptyList() else LightModes.SR_MINI).distinct()
+            val ranked = LightModes.steadyLevels(modes, customModes) + LightModes.flashLevels(modes, customModes) + LightModes.effectLevels(modes)
+            return ranked + (modes - ranked.toSet())
         }
 
     /** Whether [mode] is steady (SOLID), classifying a custom slot by its known config ([LightModes.isSteady]). */
@@ -116,6 +120,7 @@ data class LightState(
             auxBatteryPercent = update.auxBatteryPercent ?: auxBatteryPercent,
             outputOff = update.outputOff ?: outputOff,
             customModes = customs,
+            brakeAlert = update.brakeAlert ?: brakeAlert,
             lastSteadyMode = classify?.takeIf { LightModes.isSteady(it, customs) } ?: lastSteadyMode,
             lastFlashMode = classify?.takeIf { LightModes.isFlashing(it, customs) } ?: lastFlashMode,
             lastEffectMode = newMode?.takeIf(LightModes::isEffect) ?: lastEffectMode,

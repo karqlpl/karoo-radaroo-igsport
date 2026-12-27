@@ -58,12 +58,14 @@ object IgpsProtocol {
     private const val F_CURRENT_MODE = 13
     private const val F_REMAINING_TIME = 14
     private const val F_BATTERY = 15
+    private const val F_RIDE_CONFIG_ALL = 16
     private const val F_RIDE_CONFIG_SET = 17
 
     fun readSupportedModes(): ByteArray = message(SUB_MODE_SUPPORTED, OP_READ)
     fun readCurrentMode(): ByteArray = message(SUB_MODE_CURRENT, OP_READ)
     fun readRemainingTime(): ByteArray = message(SUB_REMAINING_TIME, OP_READ)
     fun readBattery(): ByteArray = message(SUB_BATTERY, OP_READ)
+    fun readRideConfig(): ByteArray = message(SUB_RIDE_CONFIG, OP_READ)
     fun readSmartConfigs(): ByteArray = message(SUB_SMART_CONFIG, OP_READ)
 
     /** Sets smart config [id] ([SmartConfig]) to [status]. Status 0 (off) is the protobuf default, so it is omitted. */
@@ -78,11 +80,12 @@ object IgpsProtocol {
         message(SUB_MODE_CURRENT, OP_WRITE, ProtoWire.messageField(F_CURRENT_MODE, ProtoWire.varintField(1, mode.toLong())))
 
     /**
-     * The SR mini's brake alert: brighter light when it senses braking, [flash]ing or steady. Always full
-     * brightness (level 2 = high, 100 %) and the light's first pattern. The light's reply isn't understood, so
-     * the current setting can't be read back.
+     * The SR mini's brake alert: brighter light when it senses braking. Always full brightness (level 2 = high,
+     * 100 %) and the light's first pattern.
      */
-    fun setBrakeAlert(enabled: Boolean, flash: Boolean): ByteArray {
+    fun setBrakeAlert(alert: BrakeAlert): ByteArray {
+        val enabled = alert != BrakeAlert.OFF
+        val flash = alert == BrakeAlert.FLASH
         val brake = ProtoWire.varintField(1, 0) +
             ProtoWire.varintField(2, if (flash) 1 else 0) +
             ProtoWire.varintField(3, 100) +
@@ -165,10 +168,19 @@ object IgpsProtocol {
     /** Length of the frame starting at bytes[0]. Only data frames carry a payload; byte 8 is not a length otherwise. */
     fun expectedLength(bytes: ByteArray): Int =
         if (bytes.size >= HEADER_LEN && bytes[0].toInt() == TYPE_DATA) {
-            HEADER_LEN + (bytes[8].toInt() and 0xFF)
+            HEADER_LEN + payloadLength(bytes)
         } else {
             HEADER_LEN
         }
+
+    /**
+     * A data frame's payload length: bytes 7 and 8, big-endian. Byte 7 is 0 on a short list like the VS1200S's; a
+     * light that declares many modes needs it. FF is the header's filler, not a length.
+     */
+    private fun payloadLength(bytes: ByteArray): Int {
+        val high = (bytes[7].toInt() and 0xFF).let { if (it == 0xFF) 0 else it }
+        return (high shl 8) or (bytes[8].toInt() and 0xFF)
+    }
 
     fun parseFrame(bytes: ByteArray): LightUpdate? {
         if (!headerValid(bytes)) return null
@@ -202,7 +214,7 @@ object IgpsProtocol {
     }
 
     private fun parseData(bytes: ByteArray): LightUpdate? {
-        val length = bytes[8].toInt() and 0xFF
+        val length = payloadLength(bytes)
         if (bytes.size < HEADER_LEN + length) return null
         val payload = bytes.copyOfRange(HEADER_LEN, HEADER_LEN + length)
         if (Crc8.maxim(payload) != (bytes[9].toInt() and 0xFF)) return null
@@ -224,7 +236,20 @@ object IgpsProtocol {
             declaredModes = declared,
             smartConfigs = smartConfigs,
             customMode = fields.message(F_CUSTOM_MODE_ARG)?.let(::parseCustomMode),
+            brakeAlert = (fields.message(F_RIDE_CONFIG_ALL))?.let(::parseBrakeAlert),
         )
+    }
+
+    /** ride_cfg_msg_all: the brake light's entry, null when it has none. */
+    private fun parseBrakeAlert(bytes: ByteArray): BrakeAlert? {
+        val entry = ProtoWire.parse(bytes)?.messages(1)?.mapNotNull(ProtoWire::parse)
+            ?.firstOrNull { it.varint(1) == RIDE_CONFIG_BRAKE } ?: return null
+        val flash = entry.message(3)?.let(ProtoWire::parse)?.varint(2) == 1L
+        return when {
+            (entry.varint(2) ?: 0L) == 0L -> BrakeAlert.OFF
+            flash -> BrakeAlert.FLASH
+            else -> BrakeAlert.STEADY
+        }
     }
 
     /** blt_cus_mode_arg; null without a mode (an empty reply). Missing values are the proto3 default, 0. */

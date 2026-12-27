@@ -44,7 +44,8 @@ data class CustomEditor(
         private val CHANNEL_LABELS = mapOf(CustomMode.MAIN to "Main light", CustomMode.LOW_BEAM to "Low beam", CustomMode.HIGH_BEAM to "High beam")
 
         fun from(state: LightState, requestedSlot: Int?, original: CustomModeConfig?): CustomEditor {
-            val modes = state.declaredModes.keys.filter { it in CustomMode.SLOTS }
+            // Also the slots the light sent a config for without declaring them.
+            val modes = (state.declaredModes.keys + state.customModes.keys).filter { it in CustomMode.SLOTS }
             val slot = requestedSlot?.takeIf { it in modes } ?: modes.firstOrNull()
             // Not known (the selected pattern's data is missing): the same as not read yet.
             val config = slot?.let { state.customModes[it] }?.takeIf { it.known }
